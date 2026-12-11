@@ -6,7 +6,7 @@ import { BodyParser } from './body-parser.js';
 import type { ParserOptions, ParserType } from './body-parser.js';
 import { BunRequestWrapper } from './request.js';
 import { BunResponseWrapper } from './response.js';
-import { Router, isMounted, mountPath, normalizePath, paramTooLong, requestPath } from './router.js';
+import { Router, isMounted, methodMatches, mountPath, normalizePath, paramTooLong, requestPath } from './router.js';
 import type { Handler } from './router.js';
 import { BunHttpServer, hasUpgrades } from './server-shim.js';
 import type { BunServeOptions } from './server-shim.js';
@@ -37,7 +37,33 @@ export class BunAdapter extends AbstractHttpAdapter<BunHttpServer, BunRequestWra
   initHttpServer(options: NestApplicationOptions) {
     if (this.httpServer) return;
     this.return503OnClosing = !!options.return503OnClosing;
-    this.httpServer = new BunHttpServer(this.config.serve ?? {}, options, this.fetch);
+    this.httpServer = new BunHttpServer(this.config.serve ?? {}, options, this.fetch, () => this.nativeRoutes());
+  }
+
+  private nativeRoutes(): Bun.Serve.RoutesWithUpgrade<BunUpgrade, string> {
+    const routes: Bun.Serve.RoutesWithUpgrade<BunUpgrade, string> = {};
+    if (this.return503OnClosing) return routes;
+    const revision = this.router.revision;
+    const upgrades = this.httpServer.upgradeRevision;
+    const verbs = ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'HEAD', 'OPTIONS'] as const;
+    for (const [pattern, layers] of this.router.promote(this.httpServer.upgradePaths())) {
+      const byMethod: Partial<Record<typeof verbs[number],
+        (request: Request, server: Bun.Server<BunUpgrade>) => Response | Promise<Response> | undefined>> = {};
+      for (const verb of verbs) {
+        const candidates = layers.filter(layer => methodMatches(layer.method, verb));
+        if (!candidates.length) continue;
+        const literal = !pattern.includes(':');
+        byMethod[verb] = (request, server) => {
+          if (revision !== this.router.revision || upgrades !== this.httpServer.upgradeRevision) return this.fetch(request, server);
+          const req = new BunRequestWrapper(request, server);
+          if (literal && requestPath(req.originalUrl) !== pattern) return this.fetch(request, server);
+          return this.router.dispatch(req, new BunResponseWrapper(req.method, request), candidates);
+        };
+      }
+      routes[pattern] = byMethod;
+      if (pattern !== '/') routes[pattern + '/'] = byMethod;
+    }
+    return routes;
   }
 
   private readonly fetch = (request: Request, server: Bun.Server<BunUpgrade>): Response | Promise<Response> | undefined => {

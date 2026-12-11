@@ -10,10 +10,32 @@ export type Handler = (req: BunRequestWrapper, res: BunResponseWrapper, next: Ne
 type ErrorHandler = (error: unknown, req: BunRequestWrapper, res: BunResponseWrapper, next: Next) => unknown;
 type Layer = {
   method?: string;
+  pattern: string;
+  exact: boolean;
   order: number;
   fn: Handler;
   matches?: (path: string) => Params | false | typeof paramTooLong;
 };
+const simplePath = /^(?:\/(?:[A-Za-z0-9._~-]+|:[A-Za-z_][A-Za-z_0-9]*))+$/;
+
+function segments(pattern: string) {
+  return pattern === '/' ? [] : pattern.slice(1).split('/');
+}
+
+function overlaps(path: string, other: string, mount: boolean) {
+  const left = segments(path);
+  if (other !== '/' && !simplePath.test(other)) {
+    let first: ReturnType<typeof parse>['tokens'][number] | undefined;
+    try { first = parse(other).tokens[0]; } catch { return true; }
+    if (first?.type !== 'text') return true;
+    const literalPrefix = first.value.slice(0, first.value.lastIndexOf('/') + 1);
+    const prefix = segments(stripTrailingSlash(literalPrefix || '/'));
+    return prefix.every((part, index) => !left[index] || left[index].startsWith(':') || left[index] === part);
+  }
+  const right = segments(other);
+  return (mount ? left.length >= right.length : left.length === right.length) &&
+    right.every((part, index) => part.startsWith(':') || left[index].startsWith(':') || left[index] === part);
+}
 
 const noParams = Object.freeze(Object.create(null)) as Params;
 export const paramTooLong = Symbol('parameter too long');
@@ -44,7 +66,7 @@ export function normalizePath(path: string) {
   }
 }
 
-function methodMatches(method: string | undefined, request: string) {
+export function methodMatches(method: string | undefined, request: string) {
   return method === undefined || method === request || (request === 'HEAD' && method === 'GET');
 }
 
@@ -84,6 +106,22 @@ export class Router {
     }
   }
 
+  get revision() { return this.order; }
+
+  promote(upgrades: readonly string[]) {
+    const routes = new Map<string, Layer[]>();
+    for (const group of [...this.staticRoutes.values(), ...this.dynamicRoutes.values()]) {
+      for (const layer of group) addLayer(routes, layer.pattern, layer);
+    }
+
+    return [...routes].filter(([pattern]) =>
+      (pattern === '/' || simplePath.test(pattern)) &&
+      !this.middleware.some(layer => overlaps(pattern, layer.pattern, !layer.exact)) &&
+      !upgrades.some(path => overlaps(pattern, path, false)) &&
+      ![...routes.keys()].some(other => other !== pattern && overlaps(pattern, other, false)),
+    );
+  }
+
   use(path: string | Handler, ...handlers: Handler[]) {
     if (typeof path === 'function') handlers.unshift(path);
     for (const fn of handlers) this.add('middleware', undefined, typeof path === 'string' ? path : '/', false, fn);
@@ -109,7 +147,7 @@ export class Router {
     const pattern = stripTrailingSlash(normalizePath(path.startsWith('/') ? path : '/' + path));
     const tokens = parse(pattern).tokens;
     const literal = tokens.length === 1 && tokens[0].type === 'text' ? tokens[0].value : undefined;
-    const layer: Layer = { method, fn, order: this.order++ };
+    const layer: Layer = { method, pattern, exact, fn, order: this.order++ };
     if (kind === 'middleware') {
       if (literal === undefined) layer.matches = this.matcher(pattern, exact);
       else if (literal !== '/' || exact) {
@@ -149,9 +187,9 @@ export class Router {
     return candidates;
   }
 
-  dispatch(req: BunRequestWrapper, res: BunResponseWrapper) {
+  dispatch(req: BunRequestWrapper, res: BunResponseWrapper, promoted?: Layer[]) {
     const path = requestPath(req.originalUrl);
-    const candidates = this.candidates(req.method, path);
+    const candidates = promoted ?? this.candidates(req.method, path);
     return new Dispatch(this, req, res, path, candidates).run();
   }
 }

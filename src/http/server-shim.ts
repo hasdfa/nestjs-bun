@@ -26,6 +26,7 @@ function nestTls(options: NonNullable<NestApplicationOptions['httpsOptions']>): 
 export class BunHttpServer extends EventEmitter {
   bun?: Bun.Server<BunUpgrade>;
   private readonly upgrades = new Map<string, UpgradeFactory>();
+  upgradeRevision = 0;
   #unix?: string;
   #tls?: BunServeOptions['tls'];
   private websocketOptions?: BunWsOptions;
@@ -34,6 +35,7 @@ export class BunHttpServer extends EventEmitter {
     private readonly options: BunServeOptions,
     private readonly appOptions: NestApplicationOptions,
     private readonly fetch: (request: Request, server: Bun.Server<BunUpgrade>) => Response | Promise<Response> | undefined,
+    private readonly routes: () => Bun.Serve.RoutesWithUpgrade<BunUpgrade, string>,
   ) {
     super();
     this.#tls = appOptions.httpsOptions ? nestTls(appOptions.httpsOptions) : options.tls;
@@ -48,8 +50,11 @@ export class BunHttpServer extends EventEmitter {
   registerUpgrade(path: string, factory: UpgradeFactory) {
     if (this.upgrades.has(path)) throw new Error(`WebSocket path ${path} is already registered`);
     this.upgrades.set(path, factory);
-    return () => { this.upgrades.delete(path); };
+    this.upgradeRevision++;
+    return () => { if (this.upgrades.delete(path)) this.upgradeRevision++; };
   }
+
+  upgradePaths() { return [...this.upgrades.keys()]; }
 
   get [hasUpgrades]() { return this.upgrades.size > 0; }
 
@@ -70,6 +75,7 @@ export class BunHttpServer extends EventEmitter {
         tls: this.#tls,
         websocket: websocketHandler(this.websocketOptions),
         fetch: this.fetch,
+        routes: this.routes(),
       } as Bun.Serve.Options<BunUpgrade, never>);
       this.#unix = socket;
     } catch (error) {

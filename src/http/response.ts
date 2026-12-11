@@ -1,0 +1,195 @@
+import { Readable } from 'node:stream';
+import type { ReadableStreamDefaultReader } from 'node:stream/web';
+import type { StreamableFile } from '@nestjs/common';
+import { BunRawResponse } from './raw-response.js';
+
+type HeaderValue = string | number | readonly string[];
+const jsonContentType = 'application/json;charset=utf-8';
+
+export class BunResponseWrapper {
+  statusCode = 200;
+  #headers?: Headers;
+  #response?: Response;
+  #pending?: Promise<Response>;
+  #resolve?: (response: Response) => void;
+  #raw?: BunRawResponse;
+  #implicitJsonType = false;
+
+  constructor(private readonly method: string, private readonly source?: Request | AbortSignal) {}
+
+  private get signal() {
+    return this.source instanceof Request ? this.source.signal : this.source;
+  }
+
+  get raw() {
+    return this.#raw ??= new BunRawResponse(this);
+  }
+
+  get destroyed() {
+    return this.signal?.aborted ?? false;
+  }
+
+  get headersSent() {
+    return this.#response !== undefined;
+  }
+
+  result(): Response | Promise<Response> {
+    return this.#response ?? (this.#pending ??= new Promise(resolve => {
+      this.#resolve = resolve;
+    }));
+  }
+
+  status(code: number) {
+    this.statusCode = code;
+    return this;
+  }
+
+  private get headers() {
+    if (this.#implicitJsonType) {
+      (this.#headers ??= new Headers()).set('content-type', jsonContentType);
+      this.#implicitJsonType = false;
+    }
+    return this.#headers;
+  }
+
+  setHeader(name: string, value: HeaderValue) {
+    const headers = this.headers ?? (this.#headers = new Headers());
+    if (typeof value === 'string' || typeof value === 'number') headers.set(name, String(value));
+    else {
+      headers.delete(name);
+      for (const item of value) headers.append(name, item);
+    }
+    return this;
+  }
+
+  appendHeader(name: string, value: string) {
+    (this.headers ?? (this.#headers = new Headers())).append(name, value);
+    return this;
+  }
+
+  getHeader(name: string) {
+    return this.headers?.get(name) ?? undefined;
+  }
+
+  removeHeader(name: string) {
+    this.headers?.delete(name);
+    return this;
+  }
+
+  getHeaders() {
+    const headers = this.headers;
+    const entries: Record<string, string | string[]> = Object.fromEntries(headers ?? []);
+    const cookies = headers?.getSetCookie();
+    if (cookies?.length) entries['set-cookie'] = cookies;
+    return entries;
+  }
+
+  get canSendBody() {
+    return this.method !== 'HEAD' && this.statusCode !== 204 && this.statusCode !== 205 && this.statusCode !== 304;
+  }
+
+  commit(body?: BodyInit | null) {
+    if (!this.headersSent) {
+      return this.finish(new Response(this.canSendBody ? body : null, {
+        status: this.statusCode,
+        headers: this.headers,
+      }));
+    }
+    return this;
+  }
+
+  private finish(response: Response) {
+    this.#response = response;
+    this.#resolve?.(response);
+    return this;
+  }
+
+  end(body?: string | Uint8Array<ArrayBuffer>) {
+    return this.commit(body);
+  }
+
+  send(body?: unknown) {
+    if (body == null) return this.end();
+    if (typeof body === 'string') return this.end(body);
+    if (Buffer.isBuffer(body)) {
+      if (!this.getHeader('content-type')) this.setHeader('content-type', 'application/octet-stream');
+      return this.commit(body as Buffer<ArrayBuffer>);
+    }
+    return this.json(body);
+  }
+
+  json(body: unknown) {
+    const type = this.getHeader('content-type');
+    if (type === undefined && !this.headersSent && this.canSendBody &&
+      body !== undefined && typeof body !== 'symbol' && typeof body !== 'function') {
+      this.#implicitJsonType = true;
+      return this.finish(Response.json(body, { status: this.statusCode, headers: this.#headers }));
+    }
+    if (!type) this.setHeader('content-type', 'application/json');
+    return this.commit(JSON.stringify(body));
+  }
+
+  async file(file: StreamableFile) {
+    const stream = file.getStream();
+    const { type, disposition, length } = file.getHeaders();
+    if (!this.getHeader('content-type')) this.setHeader('content-type', type);
+    if (disposition !== undefined && !this.getHeader('content-disposition')) this.setHeader('content-disposition', disposition);
+    if (length !== undefined && !this.getHeader('content-length')) this.setHeader('content-length', length);
+    const signal = this.signal;
+    if (!this.canSendBody || signal?.aborted) {
+      stream.destroy();
+      return this.end();
+    }
+
+    const beforeHeaders = (error: Error) => {
+      this.removeHeader('content-length').removeHeader('content-disposition').removeHeader('content-type');
+      file.errorHandler(error, this);
+      if (!this.headersSent) this.status(500).end();
+    };
+    if (stream.errored) return beforeHeaders(stream.errored);
+    const reader: ReadableStreamDefaultReader<Uint8Array> = Readable.toWeb(stream).getReader();
+    const abort = () => {
+      stream.destroy();
+      void reader.cancel().catch(() => undefined);
+    };
+    const cleanup = () => signal?.removeEventListener('abort', abort);
+    signal?.addEventListener('abort', abort, { once: true });
+
+    let first: Awaited<ReturnType<typeof reader.read>>;
+    try {
+      first = await reader.read();
+    } catch (error) {
+      cleanup();
+      return beforeHeaders(error instanceof Error ? error : new Error(String(error)));
+    }
+    if (first.done) {
+      cleanup();
+      return this.end();
+    }
+
+    return this.commit(new ReadableStream<Uint8Array>({
+      start(controller) { controller.enqueue(first.value); },
+      async pull(controller) {
+        try {
+          const result = await reader.read();
+          if (result.done) {
+            cleanup();
+            controller.close();
+          } else controller.enqueue(result.value);
+        } catch (error) {
+          cleanup();
+          controller.error(error);
+          file.errorLogger(error instanceof Error ? error : new Error(String(error)));
+        }
+      },
+      cancel() {
+        cleanup();
+        abort();
+      },
+    }));
+  }
+
+  redirect(code: number, url: string) {
+    return this.status(code).setHeader('location', url).end();
+  }
+}

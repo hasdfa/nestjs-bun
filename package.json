@@ -1,0 +1,77 @@
+{
+  "name": "nestjs-bun",
+  "version": "0.1.0",
+  "description": "Native Bun platform for NestJS",
+  "type": "module",
+  "license": "MIT",
+  "repository": { "type": "git", "url": "git+https://github.com/hasdfa/nestjs-bun.git" },
+  "homepage": "https://github.com/hasdfa/nestjs-bun#readme",
+  "bugs": { "url": "https://github.com/hasdfa/nestjs-bun/issues" },
+  "keywords": ["nestjs", "bun", "http", "websocket", "redis", "sql"],
+  "engines": {
+    "bun": ">=1.4.3"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "lint": "oxlint src test bench --ignore-path .gitignore",
+    "test": "bun test"
+  },
+  "exports": {
+    ".": { "types": "./dist/http/index.d.ts", "import": "./dist/http/index.js" },
+    "./ws": { "types": "./dist/ws/index.d.ts", "import": "./dist/ws/index.js" },
+    "./sql": { "types": "./dist/sql/index.d.ts", "import": "./dist/sql/index.js" },
+    "./redis": { "types": "./dist/redis/index.d.ts", "import": "./dist/redis/index.js" },
+    "./microservices": { "types": "./dist/microservices/index.d.ts", "import": "./dist/microservices/index.js" },
+    "./cron": { "types": "./dist/cron/index.d.ts", "import": "./dist/cron/index.js" },
+    "./testing": { "types": "./dist/testing/inject.d.ts", "import": "./dist/testing/inject.js" }
+  },
+  "files": ["dist"],
+  "dependencies": {
+    "path-to-regexp": "^8.3.0"
+  },
+  "peerDependencies": {
+    "@nestjs/common": "^12.6.0",
+    "@nestjs/core": "^12.6.0",
+    "@nestjs/microservices": "^12.6.0",
+    "@nestjs/websockets": "^12.6.0",
+    "@types/bun": "^1.4.3",
+    "reflect-metadata": "^0.2.2",
+    "rxjs": "^7.8.1"
+  },
+  "peerDependenciesMeta": {
+    "@types/bun": { "optional": true },
+    "@nestjs/microservices": {
+      "optional": true
+    },
+    "@nestjs/websockets": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@nestjs/common": "12.6.3",
+    "@nestjs/core": "12.6.3",
+    "@nestjs/microservices": "12.6.3",
+    "@nestjs/platform-express": "12.6.3",
+    "@nestjs/platform-fastify": "12.6.3",
+    "@nestjs/platform-node": "12.6.3",
+    "@nestjs/platform-socket.io": "12.6.3",
+    "@nestjs/platform-ws": "12.6.3",
+    "@nestjs/websockets": "12.6.3",
+    "@types/bun": "1.4.5",
+    "@types/cookie-parser": "^1.4.10",
+    "@types/pg": "^8.23.1",
+    "class-transformer": "^0.5.1",
+    "class-validator": "^0.15.1",
+    "cookie-parser": "^1.4.7",
+    "helmet": "^9.0.0",
+    "ioredis": "^6.1.1",
+    "oxlint": "^1.97.0",
+    "pg": "^8.23.1",
+    "postgres": "^4.3.0",
+    "reflect-metadata": "0.2.2",
+    "rxjs": "7.8.2",
+    "socket.io-client": "^4.8.4",
+    "typescript": "^6.0.0"
+  }
+}

@@ -1,0 +1,51 @@
+name: CI
+
+on: [push, pull_request]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        bun: ['1.4.3', '1.4.5']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: ${{ matrix.bun }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: bun install --frozen-lockfile
+      - run: bun run typecheck
+      - run: bun run lint
+      - name: Test with Postgres and Redis
+        run: |
+          ./scripts/services.sh up
+          trap './scripts/services.sh down' EXIT
+          set -a
+          source .tmp/.service-env
+          set +a
+          bun test
+      - name: Install benchmark dependencies
+        if: matrix.bun == '1.4.5'
+        run: |
+          mkdir -p .tmp/bin
+          curl --fail --location --silent --show-error \
+            https://github.com/hatoo/oha/releases/download/v1.17.0/oha-linux-amd64 \
+            --output .tmp/bin/oha
+          echo '85c6eb98066b8c8bd513b2dd96fafd8f9863249ea653606bae1ca2e3a75c43d2  .tmp/bin/oha' | sha256sum --check
+          chmod +x .tmp/bin/oha
+          for vendor in tsgonest nathapp zaki; do
+            bun install --frozen-lockfile --omit peer --cwd "bench/prior-art/$vendor"
+          done
+      - name: Benchmark smoke
+        if: matrix.bun == '1.4.5'
+        run: |
+          ./scripts/services.sh up
+          trap './scripts/services.sh down' EXIT
+          set -a
+          source .tmp/.service-env
+          set +a
+          OHA=.tmp/bin/oha bun bench/run.ts --quick

@@ -73,7 +73,12 @@ test('LISTEN is ready at bootstrap, targets the named pool only, and survives ha
   await setup.unsafe('CREATE DATABASE ' + otherDb);
   const otherUrl = new URL(postgresUrl());
   otherUrl.pathname = '/' + otherDb;
-  const errors = spyOn(Logger.prototype, 'error').mockImplementation(() => {});
+  const logged = Promise.withResolvers<void>();
+  const messages: string[] = [];
+  const errors = spyOn(Logger.prototype, 'error').mockImplementation((error: unknown) => {
+    messages.push(error instanceof Error ? error.message : String(error));
+    if (messages.length === 2) logged.resolve();
+  });
   const delivered = Promise.withResolvers<string>();
   const seen: string[] = [];
 
@@ -104,7 +109,9 @@ test('LISTEN is ready at bootstrap, targets the named pool only, and survives ha
       await other.notify('alerts', 'ok');
       expect(await delivered.promise).toBe('ok');
       expect(seen).toEqual(['throw', 'reject', 'ok']);
+      await logged.promise;
       expect(errors).toHaveBeenCalledTimes(2);
+      expect(messages.toSorted()).toEqual(['async failure', 'sync failure']);
     } finally {
       await app.close();
     }

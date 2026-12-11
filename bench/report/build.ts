@@ -148,10 +148,12 @@ const methods = [
   'Startup is the time from process launch to the first successful GET /text. RSS is sampled after that request and after load.',
 ];
 
+// The measured revisions are published as tags; the SHAs in the results file predate the public history.
+const benchTag = `bench-${resultName.slice(0, 10)}`;
 const buildSteps = [
-  `git checkout ${data.releaseSha}`,
+  `git checkout ${benchTag}-release`,
   'mkdir -p .tmp',
-  `git worktree add --detach .tmp/native-routes ${data.experimentSha}`,
+  `git worktree add --detach .tmp/native-routes ${benchTag}-native-routes`,
   '"$BUN" install --frozen-lockfile',
   'for vendor in tsgonest nathapp zaki; do "$BUN" install --frozen-lockfile --omit peer --cwd "bench/prior-art/$vendor"; done',
   '(cd .tmp/native-routes && "$BUN" install --frozen-lockfile && "$BUN" run build)',
@@ -212,21 +214,31 @@ if (socketIO.length) workloadGroups.push({
   rows: resultRows(socketIO), slug: 'ws',
 });
 
-const referenceHeaders = ['Workload', 'Comparison', 'Valid pairs', 'Paired median'];
+const referenceHeaders = ['Workload', 'Comparison', 'Valid pairs', 'Paired median', 'Round range', 'Outcome'];
+// A lead or a deficit is claimed only when every paired round agrees; otherwise the pair is on par.
+function comparisonRow(scenario: Scenario, comparison: string, result: ReturnType<typeof paired>) {
+  const ratios = result.ratios.filter(ratio => ratio !== undefined);
+  const low = Math.min(...ratios);
+  const high = Math.max(...ratios);
+  const outcome = result.median === undefined ? 'insufficient data' : high < 1 ? 'trailed' : low > 1 ? 'led' : 'on par';
+  const range = ratios.length ? `${fixed(low, 3)}–${fixed(high, 3)}×` : '—';
+  return { outcome, range, row: [scenarioNames[scenario], comparison, `${result.valid}/${data.rounds}`, ratioText(result.median), range, outcome] };
+}
 const references = httpScenarios.flatMap(scenario => [
   { comparison: `nestjs-bun on Bun ${data.versions.bun} vs Fastify on Node ${data.versions.node.replace(/^v/, '')}`,
     ...paired(scenario, bun, nodeFastify) },
   { comparison: `nestjs-bun vs Fastify on Bun ${data.versions.bun}`, ...paired(scenario, bun, bunFastify) },
-].map(item => [scenarioNames[scenario], item.comparison, `${item.valid}/${data.rounds}`, ratioText(item.median)]));
-const priorArtLosses = new Map<string, string[]>();
+].map(item => comparisonRow(scenario, item.comparison, item).row));
+const priorArtOutcomes = new Map<string, Record<string, string[]>>();
 function addComparison(scenario: Scenario, target: Target, reference: Target) {
   if (!eligible.some(entry => key(entry) === key({ target, scenario }))) return;
   const result = paired(scenario, target, reference);
-  references.push([scenarioNames[scenario], `${label(target)} vs ${label(reference)}`, `${result.valid}/${data.rounds}`, ratioText(result.median)]);
-  if (reference.package && result.median !== undefined && result.median < 1) {
-    const losses = priorArtLosses.get(reference.package) ?? [];
-    losses.push(`${scenarioNames[scenario]} ${ratioText(result.median)}`);
-    priorArtLosses.set(reference.package, losses);
+  const { outcome, range, row } = comparisonRow(scenario, `${label(target)} vs ${label(reference)}`, result);
+  references.push(row);
+  if (reference.package && result.median !== undefined) {
+    const outcomes = priorArtOutcomes.get(reference.package) ?? {};
+    (outcomes[outcome] ??= []).push(`${scenarioNames[scenario]} ${ratioText(result.median)} (${range})`);
+    priorArtOutcomes.set(reference.package, outcomes);
   }
 }
 for (const scenario of httpScenarios) {
@@ -243,7 +255,9 @@ for (const runtime of ['Node', 'Bun'] as const) {
 for (const { target } of data.validations.filter(entry => entry.scenario === 'ws' && entry.target.package)) {
   addComparison('ws', { ...bun, driver: 'native topics' }, target);
 }
-const priorArtNotes = [...priorArtLosses].map(([vendor, losses]) => `nestjs-bun trailed ${vendor} on ${losses.join(', ')}.`);
+const priorArtNotes = [...priorArtOutcomes].map(([vendor, outcomes]) => `Against ${vendor}, nestjs-bun ` +
+  ['trailed', 'led', 'on par'].filter(outcome => outcomes[outcome])
+    .map(outcome => `${outcome === 'on par' ? 'was on par' : outcome} on ${outcomes[outcome]!.join(', ')}`).join('; ') + '.');
 
 const nativeHeaders = ['Workload', 'Valid pairs', 'Paired median', ...Array.from({ length: data.rounds }, (_, index) => `R${index + 1}`)];
 const nativeRows = nativePairs.map(item => [
@@ -270,8 +284,9 @@ const markdown = [
   '## Method',
   ...methods, hostContext,
   `The 39 invalid runs from the 2-second-deadline benchmark remain in [${earlierTimeouts}](bench/results/${earlierTimeouts}).`,
+  `The measured trees are tagged \`${benchTag}-release\` and \`${benchTag}-native-routes\`; the commit SHAs inside the results file predate the public history.`,
   '## Paired comparisons',
-  'Ratios below 1.000× indicate lower throughput for the first target.',
+  'Ratios below 1.000× indicate lower throughput for the first target. A comparison counts as led or trailed only when every paired round agrees; otherwise it is on par.',
   ...priorArtNotes,
   mdTable(referenceHeaders, references),
   '## Native routes on Bun',
@@ -326,7 +341,7 @@ pre{font: .85rem "IBM Plex Mono",monospace;overflow:auto;background:#182a36;colo
 </head><body><main>
 <header><h1>nestjs-bun benchmark</h1><p>${escapeHtml(outcome)} ${escapeHtml(promotion)}</p><p>Source <a href="../bench/results/${encodeURIComponent(resultName)}">${escapeHtml(resultName)}</a></p></header>
 <h2>Measured throughput</h2><div class="plots">${[...httpScenarios, 'ws' as const].map(chart).join('')}</div>
-<h2>Paired comparisons</h2><p>Ratios below 1.000× indicate lower throughput for the first target.</p>${priorArtNotes.map(note => `<p>${escapeHtml(note)}</p>`).join('')}${htmlTable(referenceHeaders, references)}
+<h2>Paired comparisons</h2><p>Ratios below 1.000× indicate lower throughput for the first target. A comparison counts as led or trailed only when every paired round agrees; otherwise it is on par.</p>${priorArtNotes.map(note => `<p>${escapeHtml(note)}</p>`).join('')}${htmlTable(referenceHeaders, references)}
 <h2>Native routes on Bun</h2><p>${escapeHtml(nativeNote)}</p>${htmlTable(nativeHeaders, nativeRows)}
 ${workloadGroups.map(group => `<h2>${escapeHtml(group.heading)}</h2>${htmlTable(group.headers, group.rows)}`).join('')}
 <h2>Method</h2>${[...methods, hostContext].map(paragraph => `<p>${escapeHtml(paragraph)}</p>`).join('')}

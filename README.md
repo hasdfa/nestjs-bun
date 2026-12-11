@@ -204,15 +204,21 @@ await Bun.s3.write('reports/summary.json', JSON.stringify(summary));
 
 The request and response wrappers support connect-style middleware that uses headers and basic reply helpers. Helmet and cookie-parser are covered by integration tests. Middleware requiring Node request streams or response finish events, including multer, compression, passport sessions, and Swagger UI's Express integration, needs a different adapter.
 
+JSON replies use Bun's `application/json;charset=utf-8` (no space before `charset`); compare media types rather than exact header strings.
+
 The release uses an ordered router inside one `Bun.serve` fetch handler. Node and Nest 10/11, view engines, Socket.IO, WebSocket acknowledgments, wildcard Redis patterns, Redis Cluster/Sentinel, and multipart streaming to disk are outside the 0.1 scope.
 
 ## Benchmarks
 
-With Nest's default body parser enabled, `nestjs-bun` served a median 27,633 text requests/s, 24,468 JSON requests/s, and 23,025 params-and-query requests/s. The median paired throughput ratios against Fastify on Node 24 were 2.395×, 2.211×, and 2.079×. Native WebSocket fan-out delivered 82,170 messages/s, 1.031× Zaki's native adapter and 0.992× the platform-ws loop on Bun.
+With Nest's default body parser enabled, `nestjs-bun` served a median 28,461 text requests/s, 28,547 JSON requests/s, and 24,315 params-and-query requests/s. The paired median throughput ratios against Fastify on Node 24 were 2.254×, 2.501×, and 2.167×.
 
-Throughput ranged from 0.488× to 0.730× raw `Bun.serve` across the six HTTP workloads. Against `@tsgonest/platform-bun@0.19.0`, the paired ratios were 0.894× for text, 0.858× for JSON, 0.868× for params and query, 0.886× for POST, 0.916× for POST with ValidationPipe, and 0.914× for the middleware, guard, and interceptor chain. `nestjs-bun` also trailed `nestjs-platform-bun@0.1.0` on text (0.952×), JSON (0.875×), and the chain (0.924×).
+`nestjs-bun` was slower than `@tsgonest/platform-bun@0.19.0` on text, JSON, and middleware + guard + interceptor (paired medians 0.915×, 0.932×, 0.897×, below 1.0 in every round) and on par on params + query, POST JSON, and POST + ValidationPipe (0.979×, 1.064×, 0.981×, with round ranges spanning 1.0). Against `nestjs-platform-bun@0.1.0` it was faster on POST JSON (2.449×) and POST + ValidationPipe (1.652×) and on par on the other four HTTP workloads (0.917–1.075×). It was faster than `@nathapp/nestjs-platform-bun@0.1.1` on all six (1.619–2.277×). Throughput across the six HTTP workloads was 0.508–0.824× raw `Bun.serve`.
 
-Measurements ran over loopback on a single shared VPS with two CPUs allotted to the server. WebSocket fan-out used stop-and-wait publication to 1,000 subscribers. The native HTTP routes experiment compared parser-disabled builds and gained 2.8% on text, 6.4% on JSON, and 2.1% on params and query. The roadmap requires a 10% gain on all three workloads. [Full results and reproduction commands](BENCHMARKS.md)
+In the Postgres query workload, Bun SQL reached 0.803× of postgres.js (range 0.701–0.940×) and was on par with pg (1.075×, range 0.938–1.177×). Bun Redis reached 1.538× of ioredis (range 1.281–1.928×).
+
+Native WebSocket fan-out reached 86,850 deliveries/s, on par with Zaki's native adapter and Bun's platform-ws loop given the variation across rounds. The paired medians were 0.931× and 0.949×, with ranges of 0.867–1.170× and 0.920–1.052×.
+
+Measurements ran over loopback on a single shared VPS with two CPUs allotted to the server. WebSocket fan-out used stop-and-wait publication to 1,000 subscribers. The native HTTP routes experiment compared parser-disabled builds. Paired throughput was 1.040× on text, 0.990× on JSON, and 0.988× on params and query. The roadmap requires 1.100× on all three workloads. [Full results and reproduction commands](BENCHMARKS.md)
 
 ## Roadmap
 

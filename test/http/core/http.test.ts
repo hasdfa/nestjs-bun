@@ -115,7 +115,7 @@ test('JSON replies keep explicit media types, preserve header access and omit bo
   expect(await (await custom.result()).json()).toEqual({ error: true });
 
   const head = await new BunResponseWrapper('HEAD').json({ hidden: true }).result();
-  expect(head.headers.get('content-type')).toBe('application/json');
+  expect(head.headers.get('content-type')).toBe('application/json;charset=utf-8');
   expect(await head.text()).toBe('');
   const empty = await new BunResponseWrapper('GET').json(undefined).result();
   expect(await empty.text()).toBe('');

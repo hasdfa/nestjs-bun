@@ -44,6 +44,7 @@ export class BunResponseWrapper {
     return this;
   }
 
+  // Response.json sets the content type itself; materialise it only when a handler reads headers.
   private get headers() {
     if (this.#implicitJsonType) {
       (this.#headers ??= new Headers()).set('content-type', jsonContentType);
@@ -125,7 +126,7 @@ export class BunResponseWrapper {
       this.#implicitJsonType = true;
       return this.finish(Response.json(body, { status: this.statusCode, headers: this.#headers }));
     }
-    if (!type) this.setHeader('content-type', 'application/json');
+    if (!type) this.setHeader('content-type', jsonContentType);
     return this.commit(JSON.stringify(body));
   }
 

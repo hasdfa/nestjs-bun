@@ -56,6 +56,8 @@ export class BodyParser {
   }
 
   readonly handle: Handler = (req, _res, next) => {
+    // Bun.serve discards GET and HEAD bodies, and reading request headers is costly.
+    if ((req.method === 'GET' || req.method === 'HEAD') && req[hasNativeFraming]) return next();
     const native = req.native;
     const headers = native.headers;
     const contentType = headers.get('content-type');

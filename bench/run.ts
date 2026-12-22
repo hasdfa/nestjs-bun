@@ -16,7 +16,7 @@ type OhaResult = {
   statusCodeDistribution: Record<string, number>;
   errorDistribution: Record<string, number>;
 };
-type FanoutMetrics = { receivers: number; deliveries: number; deliveriesPerSecond: number; p50: number; p99: number };
+type FanoutMetrics = { receivers: number; publications: number; elapsed: number; deliveries: number; deliveriesPerSecond: number; p50: number; p99: number };
 type FanoutResult = { error?: string; warmup?: FanoutMetrics; measure?: FanoutMetrics };
 export type Metrics = { rate: number; p50: number; p99: number; startupMs: number; idleRssKiB: number; afterRssKiB: number };
 export type Run = Task & { round: number; invalid?: string; context: CpuSample[]; warmup?: unknown; measure?: unknown; metrics?: Metrics };
@@ -30,9 +30,10 @@ const oha = findOha();
 const fixture = resolve(root, 'bench/dist/bootstrap.js');
 const nativeDist = resolve(root, process.env.PLATFORM_BUN_NATIVE_DIST ?? 'bench/.artifacts/native');
 const quick = process.argv.includes('--quick');
-const rounds = quick ? 1 : 7;
+const soak = process.argv.includes('--soak');
+const rounds = quick || soak ? 1 : 7;
 const warmup = quick ? 1 : 5;
-const measure = quick ? 1 : 10;
+const measure = quick ? 1 : soak ? 60 : 10;
 const processes = new Set<Child>();
 const activeEnvs = ['PLATFORM_BUN_TEST_POSTGRES', 'PLATFORM_BUN_TEST_REDIS'];
 const env = { ...process.env, NODE_ENV: 'production', PLATFORM_BUN_NATIVE_DIST: nativeDist };
@@ -107,6 +108,16 @@ const onServer = ['taskset', '-c', serverCores.join(',')];
 const onGenerator = ['taskset', '-c', generatorCores.join(',')];
 
 function targets(): Task[] {
+  if (soak) {
+    const target: Target = { runtime: 'Bun', adapter: 'nestjs-bun' };
+    return [
+      { scenario: 'json', target },
+      { scenario: 'validated', target },
+      { scenario: 'sql', target: { ...target, driver: 'bun-sql' } },
+      { scenario: 'redis', target: { ...target, driver: 'bun-redis' } },
+      { scenario: 'ws', target: { ...target, driver: 'native topics' } },
+    ];
+  }
   const native = existsSync(resolve(nativeDist, 'http/index.js'));
   const http: Target[] = [
     { runtime: 'Node', adapter: 'raw', driver: 'node:http' },
@@ -277,6 +288,8 @@ function httpLoad(url: URL, scenario: Scenario, duration: number, sampling?: Gen
   return jsonProcess<OhaResult>([
     ...onGenerator, oha, '--no-tui', '--output-format', 'json', '--http-version', '1.1',
     '--worker-threads', String(generatorCores.length),
+    // Keep the smoke test below saturation on shared CI runners.
+    ...(quick && soak ? ['-q', '1000'] : []),
     '-c', String(connections), '-z', duration + 's', '-w', '-t', '5s', ...input, String(url),
   ], (duration + 8) * 1000, sampling);
 }
@@ -288,7 +301,11 @@ function fanout(server: URL, target: Target, warmup: number, duration: number, c
   ], (warmup + duration + 30) * 1000);
 }
 
-function validity(data: OhaResult, expected: number, status: number) {
+function validity(data: OhaResult, expected: number, status: number, seconds: number) {
+  if (soak && (!(data.summary.total >= seconds) || !(data.summary.requestsPerSec > 0) ||
+    !Number.isFinite(data.metrics.latency_ms.p50) || !Number.isFinite(data.metrics.latency_ms.p99))) {
+    return 'Incomplete HTTP load result';
+  }
   const errors = Object.entries(data.errorDistribution).filter(([, count]) => count > 0);
   const badStatuses = Object.entries(data.statusCodeDistribution).filter(([code, count]) => +code !== expected && count > 0);
   if (status || errors.length || badStatuses.length || !data.statusCodeDistribution[expected]) {
@@ -338,7 +355,7 @@ async function calibrate() {
       const probe = await httpLoad(url, 'text', duration, generatorSamples);
       const utilization = probe.cpuMicros / 1e6 / probe.result.summary.total / generatorCores.length;
       const peak = Math.max(utilization, ...generatorSamples.map(sample => sample.utilization));
-      const invalid = validity(probe.result, 200, probe.status);
+      const invalid = validity(probe.result, 200, probe.status, duration);
       return { tool: command([oha, '--version']), cpuMicros: probe.cpuMicros, utilization, peak, headroom: !invalid && peak < 0.7,
         expectedStatus: 200, invalid, result: probe.result, context, generatorSamples };
     } finally {
@@ -365,6 +382,13 @@ async function run(task: Task, round: number): Promise<Run> {
       output.measure = result;
       const metrics = result.measure;
       if (status || !metrics) throw new Error(result.error ?? 'WS load process failed');
+      if (soak) {
+        for (const [phase, seconds] of [[result.warmup, warmup], [metrics, measure]] as const) {
+          if (!phase || phase.receivers !== subscriberCount || !(phase.elapsed >= seconds) ||
+            !(phase.deliveriesPerSecond > 0) || phase.deliveries !== subscriberCount * phase.publications ||
+            !Number.isFinite(phase.p50) || !Number.isFinite(phase.p99)) throw new Error('Incomplete WS load result');
+        }
+      }
       output.metrics = { startupMs, idleRssKiB, afterRssKiB: rssKiB(server.child.pid),
         rate: metrics.deliveriesPerSecond, p50: metrics.p50, p99: metrics.p99 };
     } else {
@@ -373,7 +397,8 @@ async function run(task: Task, round: number): Promise<Run> {
       output.warmup = warmed;
       const measured = await httpLoad(url, task.scenario, measure);
       output.measure = measured;
-      output.invalid = validity(warmed.result, status, warmed.status) ?? validity(measured.result, status, measured.status);
+      output.invalid = validity(warmed.result, status, warmed.status, warmup)
+        ?? validity(measured.result, status, measured.status, measure);
       const metrics = measured.result.metrics.latency_ms;
       output.metrics = { startupMs, idleRssKiB, afterRssKiB: rssKiB(server.child.pid),
         rate: measured.result.summary.requestsPerSec, p50: metrics.p50, p99: metrics.p99 };
@@ -388,22 +413,22 @@ async function run(task: Task, round: number): Promise<Run> {
 }
 
 const buildSha = command(['git', 'rev-parse', 'HEAD']);
-const experimentSha = existsSync(resolve(nativeDist, '../native-sha'))
+const experimentSha = !soak && existsSync(resolve(nativeDist, '../native-sha'))
   ? readFileSync(resolve(nativeDist, '../native-sha'), 'utf8').trim() : undefined;
-if (!quick && !experimentSha) throw new Error('Full run requires the verified native-routes build');
+if (!quick && !soak && !experimentSha) throw new Error('Full run requires the verified native-routes build');
 command([process.execPath, 'run', 'build']);
 command([process.execPath, 'x', 'tsc', '-p', 'bench/tsconfig.json']);
 const work = targets();
 const stamp = new Date().toISOString().replaceAll(':', '-');
-const path = resolve(root, 'bench/results', (quick ? 'quick-' : '') + stamp + '.json');
+const path = resolve(root, 'bench/results', soak ? 'soak' : '.', (quick ? 'quick-' : '') + stamp + '.json');
 const order: Task[][] = [];
 const runs: Run[] = [];
 const validations: Validation[] = [];
 const result = {
-  complete: false, quick, rounds, warmupSeconds: warmup, measuredSeconds: measure, connections, stamp,
+  complete: false, quick, soak: soak || undefined, rounds, warmupSeconds: warmup, measuredSeconds: measure, connections, stamp,
   releaseSha: buildSha, experimentSha, serverCores, generatorCores, order, runs, validations,
   host: { platform: platform(), kernel: release(), cpu: cpus()[0]?.model, logicalCpus: availableParallelism(), memory: totalmem() },
-  versions: { bun: process.versions.bun, node: command(['node', '--version']), oha: command([oha, '--version']),
+  versions: { bun: process.versions.bun, node: soak ? undefined : command(['node', '--version']), oha: command([oha, '--version']),
     toolSha256: command(['sha256sum', oha]).split(' ')[0] },
   settings: { sqlPoolSize: 10, sqlPreparedStatements: false, redisAutoPipelining: false, wsSubscribers: subscriberCount,
     wsPayloadBytes: payloadBytes, wsCompression: false,
@@ -424,8 +449,9 @@ if (!result.calibration.headroom) throw new Error('Generator failed calibration 
 
 validations.push(...await validate(work));
 const eligible = validations.filter(item => item.eligible).map(({ scenario, target }) => ({ scenario, target }));
-for (let round = 1; round <= rounds; round++) order.push(shuffle(eligible));
+for (let round = 1; round <= rounds; round++) order.push(soak ? eligible : shuffle(eligible));
 await save();
+if (soak && eligible.length !== work.length) throw new Error('Soak preflight failed');
 for (const [index, round] of order.entries()) {
   console.log(`Round ${index + 1}/${rounds}, ${round.length} targets`);
   for (const task of round) {
@@ -435,6 +461,9 @@ for (const [index, round] of order.entries()) {
     console.log(`${runs.length}/${rounds * round.length} ${label} ${record.invalid ?? record.metrics?.rate.toFixed(0)}`);
     await save();
   }
+}
+if (soak && (runs.length !== work.length || runs.some(record => record.invalid !== undefined || !record.metrics))) {
+  throw new Error('Soak failed. See the saved results for invalid or missing measurements.');
 }
 result.complete = true;
 await save();

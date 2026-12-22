@@ -5,6 +5,14 @@ import type { BunResponseWrapper } from './response.js';
 type NodeHeaders = Record<string, string | number | readonly string[] | undefined>;
 type WriteCallback = (error?: Error | null) => void;
 
+export function prepareStreamError(response: BunResponseWrapper) {
+  for (const name of [
+    'content-length', 'content-disposition', 'content-type', 'content-encoding', 'content-range',
+    'etag', 'last-modified', 'expires', 'accept-ranges', 'transfer-encoding',
+  ]) response.removeHeader(name);
+  response.setHeader('cache-control', 'no-store');
+}
+
 export class BunRawResponse extends Writable {
   #controller?: ReadableStreamDefaultController<Uint8Array>;
   #writing?: WriteCallback;
@@ -101,11 +109,8 @@ export class BunRawResponse extends Writable {
 
   override _destroy(error: Error | null, callback: WriteCallback) {
     if (!this.headersSent) {
-      for (const name of [
-        'content-length', 'content-disposition', 'content-type', 'content-encoding', 'content-range',
-        'etag', 'last-modified', 'expires', 'accept-ranges', 'transfer-encoding',
-      ]) this.response.removeHeader(name);
-      this.response.setHeader('cache-control', 'no-store').status(500).end();
+      prepareStreamError(this.response);
+      this.response.status(500).end();
     }
     const failure = error ?? new Error('Response body closed');
     this.#controller?.error(failure);

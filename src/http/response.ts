@@ -1,7 +1,7 @@
 import { addAbortSignal, Readable } from 'node:stream';
 import type { ReadableStreamDefaultReader } from 'node:stream/web';
 import type { StreamableFile } from '@nestjs/common';
-import { BunRawResponse } from './raw-response.js';
+import { BunRawResponse, prepareStreamError } from './raw-response.js';
 
 type HeaderValue = string | number | readonly string[];
 const jsonContentType = 'application/json;charset=utf-8';
@@ -148,7 +148,7 @@ export class BunResponseWrapper {
     }
 
     const beforeHeaders = (error: Error) => {
-      this.removeHeader('content-length').removeHeader('content-disposition').removeHeader('content-type');
+      prepareStreamError(this);
       file.errorHandler(error, this);
       if (!this.headersSent) this.status(500).end();
     };

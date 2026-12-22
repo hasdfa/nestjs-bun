@@ -109,6 +109,10 @@ class Parity {
   }
 
   @Get('file-error')
+  @Header('content-encoding', 'gzip')
+  @Header('cache-control', 'public, max-age=3600')
+  @Header('etag', '"old-file"')
+  @Header('content-security-policy', "default-src 'none'")
   fileError() {
     return new StreamableFile(new Readable({
       read() { this.destroy(new Error('read failed')); },
@@ -192,6 +196,10 @@ test('StreamableFile overrides, HEAD, and failure before headers', async () => {
   expect(await head.text()).toBe('');
   const failed = await call('/file-error');
   expect(failed.status).toBe(500);
+  expect(failed.headers.get('cache-control')).toBe('no-store');
+  expect(failed.headers.get('content-encoding')).toBeNull();
+  expect(failed.headers.get('etag')).toBeNull();
+  expect(failed.headers.get('content-security-policy')).toBe("default-src 'none'");
   expect(await failed.text()).toBe('read failed');
 });
 

@@ -14,7 +14,10 @@ import type { BunHttpServer } from '../http/server-shim.js';
 import type { BunUpgrade } from '../http/upgrade.js';
 import { requireBun } from '../internal/runtime.js';
 
+// Nest 11 and 12 declare different create() results and may resolve different Socket.IO versions.
+type AdapterServer = Parameters<IoAdapter['close']>[0];
 type GatewayOptions = NonNullable<Parameters<IoAdapter['create']>[1]>;
+type AdapterOptions = Omit<GatewayOptions, 'namespace' | 'server'>;
 type EngineServer = Parameters<BunEngine['handleRequest']>[1];
 type EngineSocket = Parameters<BunEngine['onWebSocketOpen']>[0];
 type Heartbeat = {
@@ -102,7 +105,7 @@ export class BunIoAdapter extends IoAdapter {
     }
   }
 
-  override create(port: number, options?: GatewayOptions) {
+  override create(port: number, options?: GatewayOptions): ReturnType<IoAdapter['create']> {
     if (port === 0 && this.http && options) {
       const { server: _server, namespace, ...gateway } = options;
       validateNamespace(namespace);
@@ -111,7 +114,7 @@ export class BunIoAdapter extends IoAdapter {
     return super.create(port, options);
   }
 
-  override createIOServer(port: number | undefined, options?: ServerOptions): Server {
+  override createIOServer(port: number | undefined, options?: ServerOptions | AdapterOptions): AdapterServer {
     const http = this.http;
     if (port !== 0 || !http) return super.createIOServer(port, options);
     requireBun('BunIoAdapter');
@@ -215,7 +218,7 @@ export class BunIoAdapter extends IoAdapter {
     this.checkedDeclaredPaths = true;
   }
 
-  override async close(server: Server) {
+  override async close(server: Server | AdapterServer) {
     const release = this.release.get(server);
     if (!release) return super.close(server);
     release();

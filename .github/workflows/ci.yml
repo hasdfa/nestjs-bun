@@ -60,6 +60,7 @@ jobs:
           source .tmp/.service-env
           set +a
           OHA=.tmp/bin/oha bun bench/run.ts --quick --soak
+          bun bench/endurance.ts --quick
 
   nest-compat:
     if: github.event_name != 'schedule'

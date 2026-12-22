@@ -12,15 +12,13 @@ if [[ -n ${GITHUB_PACKAGE_DIR:-} ]]; then
 fi
 stage="$work/package"
 "$bun_bin" run build --outDir "$stage/dist"
-cp package.json LICENSE README.md "$stage"
+cp package.json LICENSE README.md MIGRATION.md "$stage"
 (
   cd "$stage"
   "$bun_bin" -e '
     const pkg = await Bun.file("package.json").json();
     const name = process.argv[1];
     if (name === pkg.name) process.exit(0);
-    const readme = await Bun.file("README.md").text();
-    await Bun.write("README.md", readme.replaceAll(/(?<![\w/@-])nestjs-bun\b/g, name));
     pkg.name = name;
     pkg.publishConfig = { registry: "https://npm.pkg.github.com" };
     await Bun.write("package.json", JSON.stringify(pkg, null, 2));
@@ -31,7 +29,7 @@ tarballs=("$work"/*.tgz)
 tarball=${tarballs[0]}
 locked_nest=$("$bun_bin" -p 'require("./package.json").devDependencies["@nestjs/core"]')
 if (( $# == 0 )); then
-  set -- 11.0.1 11.2.14 "$locked_nest"
+  set -- 11.0.1 11.2.15 12.6.0 "$locked_nest" 12.7.6
 fi
 
 for version; do
@@ -42,23 +40,20 @@ for version; do
     if [[ "$package" != nestjs-bun ]]; then
       sed -i "s|nestjs-bun|$package|g" src/*.ts node-guard.mjs
     fi
-    "$bun_bin" -e '
-      const pkg = await Bun.file("package.json").json();
-      for (const name of ["common", "core", "microservices", "websockets"]) {
-        pkg.dependencies["@nestjs/" + name] = process.argv[1];
-      }
-      await Bun.write("package.json", JSON.stringify(pkg, null, 2));
-    ' "$version"
-    "$bun_bin" install
-    "$bun_bin" add --no-save "$tarball"
-
-    for peer in @nestjs/platform-socket.io @socket.io/bun-engine socket.io; do
+    "$bun_bin" add --exact "$tarball" "@nestjs/common@$version" "@nestjs/core@$version"
+    for peer in @nestjs/websockets @nestjs/microservices @nestjs/platform-socket.io @socket.io/bun-engine socket.io; do
       if [[ -e "node_modules/$peer" ]]; then
-        printf 'Unexpected optional Socket.IO peer: %s\n' "$peer" >&2
+        printf 'Unexpected optional peer: %s\n' "$peer" >&2
         exit 1
       fi
     done
-    "$bun_bin" -e "await import('$package'); await import('$package/ws');"
+    export PACKAGE_NAME="$package"
+    "$bun_bin" -e '
+      for (const suffix of ["", "/multipart", "/sql", "/redis", "/cron", "/testing"]) {
+        await import(process.env.PACKAGE_NAME + suffix);
+      }
+    '
+    "$bun_bin" add --exact "@nestjs/websockets@$version" "@nestjs/microservices@$version"
     if "$bun_bin" -e "await import('$package/socket.io');" > missing-peer.log 2>&1; then
       printf 'Socket.IO import succeeded without optional peers\n' >&2
       exit 1
@@ -86,8 +81,18 @@ for version; do
     node node-guard.mjs
 
     echo "Nest $version: optional Socket.IO peers"
-    "$bun_bin" add --no-save "$tarball" "@nestjs/platform-socket.io@$version" socket.io@^4.8.0 @socket.io/bun-engine@0.1.2
-    export PACKAGE_NAME="$package"
+    # Exercise separate Socket.IO copies when Nest pins a different release.
+    socket_io=^4.8.0
+    if [[ "$version" == 12.* ]]; then socket_io=4.8.0; fi
+    "$bun_bin" add --exact "@nestjs/platform-socket.io@$version" "socket.io@$socket_io" @socket.io/bun-engine@0.1.2
+    cat > src/socket-io.ts <<EOF
+import type { INestApplication } from '@nestjs/common';
+import { BunIoAdapter } from '$package/socket.io';
+export function configure(app: INestApplication) {
+  app.useWebSocketAdapter(new BunIoAdapter(app));
+}
+EOF
+    "$bun_bin" node_modules/typescript/bin/tsc --module nodenext --noEmit
     "$bun_bin" -e '
       import assert from "node:assert/strict";
       const { BunIoAdapter } = await import(process.env.PACKAGE_NAME + "/socket.io");

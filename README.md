@@ -1,4 +1,4 @@
-# nestjs-bun
+# @hasdfa/nestjs-bun
 
 Native Bun HTTP and WebSocket adapters for NestJS 11 and 12, plus modules for Bun SQL, Redis, and cron.
 
@@ -9,18 +9,29 @@ Native Bun HTTP and WebSocket adapters for NestJS 11 and 12, plus modules for Bu
 | Module system | ESM with TypeScript declarations, loadable with `require()` under Bun |
 | HTTP transport | Bun.serve, including TLS and Unix sockets |
 | Optional dependencies | `@nestjs/websockets` for `./ws`, `@nestjs/microservices` for `./microservices` |
-| Socket.IO peers | `@nestjs/platform-socket.io` matching Nest (`^11.0.1 || ^12.6.0`), `socket.io@^4.8.0`, `@socket.io/bun-engine@0.1.2` |
+| Socket.IO peers | `@nestjs/websockets` and `@nestjs/platform-socket.io` matching Nest (`^11.0.1 || ^12.6.0`), `socket.io@^4.8.0`, `@socket.io/bun-engine@0.1.2` |
+
+## Install from GitHub Packages
+
+Use a GitHub account with read access to [the package](https://github.com/users/hasdfa/packages/npm/package/nestjs-bun). Add these lines to the project’s `.npmrc` and set `GH_PKG_TOKEN` in your environment to a GitHub personal access token (classic) with `read:packages`. Keep the token out of source control.
+
+```ini
+@hasdfa:registry=https://npm.pkg.github.com
+//npm.pkg.github.com/:_authToken=${GH_PKG_TOKEN}
+```
+
+See the [migration guide](MIGRATION.md) for upgrading from 0.3. The 1.x compatibility commitment covers the documented exports for HTTP/1, native WebSockets, SQL, Redis, microservices, multipart, cron and testing. Socket.IO and Bun’s HTTP/2 and HTTP/3 options remain experimental. Internal files under `dist/` are outside the public API.
 
 ## HTTP
 
 ```sh
-bun add nestjs-bun @nestjs/common@^12.6 @nestjs/core@^12.6 reflect-metadata rxjs
+bun add @hasdfa/nestjs-bun@^1 @nestjs/common@^12.6 @nestjs/core@^12.6 reflect-metadata rxjs
 ```
 
 For Nest 11, install these versions and use matching versions of any optional Nest packages.
 
 ```sh
-bun add nestjs-bun @nestjs/common@^11.0.1 @nestjs/core@^11.0.1 reflect-metadata rxjs
+bun add @hasdfa/nestjs-bun@^1 @nestjs/common@^11.0.1 @nestjs/core@^11.0.1 reflect-metadata rxjs
 ```
 
 For TypeScript, install `@types/bun` and enable `experimentalDecorators` and `emitDecoratorMetadata`. The following example uses `"type": "module"`. In a CommonJS app, put startup in an `async function main()` and run the compiled app with Bun.
@@ -29,7 +40,7 @@ For TypeScript, install `@types/bun` and enable `experimentalDecorators` and `em
 import 'reflect-metadata';
 import { Controller, Get, Module } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
-import { BunAdapter } from 'nestjs-bun';
+import { BunAdapter } from '@hasdfa/nestjs-bun';
 
 @Controller()
 class HealthController {
@@ -63,7 +74,7 @@ Install the template engine your app uses, for example `bun add ejs`. ejs 7 ship
 import { join } from 'node:path';
 import { Controller, Get, Render } from '@nestjs/common';
 import ejs from 'ejs';
-import { BunAdapter } from 'nestjs-bun';
+import { BunAdapter } from '@hasdfa/nestjs-bun';
 
 const adapter = new BunAdapter();
 adapter.setViewEngine({ engine: { ejs }, root: join(import.meta.dir, 'views') });
@@ -115,7 +126,7 @@ Each app uses one engine. The adapter does not provide `res.render()`, `res.loca
 
 ## File uploads
 
-`nestjs-bun/multipart` provides `FileInterceptor`, `FilesInterceptor`, `FileFieldsInterceptor`, `AnyFilesInterceptor`, and `NoFilesInterceptor`. Use Nest's `@UploadedFile()` and `@UploadedFiles()` to read files. `@Body()` returns a null-prototype object with strings or arrays for repeated field names. Bracketed names remain literal keys.
+`@hasdfa/nestjs-bun/multipart` provides `FileInterceptor`, `FilesInterceptor`, `FileFieldsInterceptor`, `AnyFilesInterceptor`, and `NoFilesInterceptor`. Use Nest's `@UploadedFile()` and `@UploadedFiles()` to read files. `@Body()` returns a null-prototype object with strings or arrays for repeated field names. Bracketed names remain literal keys.
 
 ```ts
 import 'reflect-metadata';
@@ -124,9 +135,9 @@ import {
   UploadedFile, UploadedFiles, UseInterceptors,
 } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
-import { BunAdapter } from 'nestjs-bun';
-import { FileInterceptor, FilesInterceptor, MultipartModule, diskStorage } from 'nestjs-bun/multipart';
-import type { UploadedMultipartFile } from 'nestjs-bun/multipart';
+import { BunAdapter } from '@hasdfa/nestjs-bun';
+import { FileInterceptor, FilesInterceptor, MultipartModule, diskStorage } from '@hasdfa/nestjs-bun/multipart';
+import type { UploadedMultipartFile } from '@hasdfa/nestjs-bun/multipart';
 
 @Controller('upload')
 class UploadController {
@@ -183,7 +194,7 @@ bun add @nestjs/websockets@^12.6
 
 ```ts
 import { ConnectedSocket, SubscribeMessage, WebSocketGateway, WebSocketServer } from '@nestjs/websockets';
-import { BunWsAdapter, BunWsClient, BunWsServer } from 'nestjs-bun/ws';
+import { BunWsAdapter, BunWsClient, BunWsServer } from '@hasdfa/nestjs-bun/ws';
 
 @WebSocketGateway({ path: '/events' })
 class EventsGateway {
@@ -246,11 +257,12 @@ ws.send(JSON.stringify({ event: 'echo', data: 'hello', id: 1 }));
 `BunIoAdapter` is experimental and requires Bun. When sharing the HTTP port, clients must set `transports: ['websocket']`. Long-polling requests receive HTTP 400, and gateways using `cors`, `connectionStateRecovery`, or dynamic namespaces are refused at startup. For full Socket.IO support, use Nest's stock `IoAdapter` on a dedicated port. The shared-port adapter requires exactly `@socket.io/bun-engine@0.1.2` and patches its heartbeat scheduling to clear pending timers before replacing them.
 
 ```sh
-bun add @nestjs/platform-socket.io socket.io @socket.io/bun-engine@0.1.2
+# Nest 12. For Nest 11 use @^11.0.1 for both Nest packages.
+bun add @nestjs/websockets@^12.6 @nestjs/platform-socket.io@^12.6 socket.io@^4.8 @socket.io/bun-engine@0.1.2
 ```
 
 ```ts
-import { BunIoAdapter } from 'nestjs-bun/socket.io';
+import { BunIoAdapter } from '@hasdfa/nestjs-bun/socket.io';
 
 // Before app.init() or app.listen(), with BunAdapter as the HTTP adapter
 app.useWebSocketAdapter(new BunIoAdapter(app));
@@ -294,7 +306,7 @@ Stock `IoAdapter` and `WsAdapter` gateways fail at startup on the shared Bun HTT
 
 ```ts
 import { Injectable, Module } from '@nestjs/common';
-import { BunSqlModule, InjectSql, OnPgNotify } from 'nestjs-bun/sql';
+import { BunSqlModule, InjectSql, OnPgNotify } from '@hasdfa/nestjs-bun/sql';
 
 @Injectable()
 class Inventory {
@@ -323,7 +335,7 @@ The options are passed to `new Bun.SQL()`, including `{ adapter: 'sqlite', filen
 
 ```ts
 import { Injectable, Module } from '@nestjs/common';
-import { BunRedisModule, InjectRedis, RedisPubSub } from 'nestjs-bun/redis';
+import { BunRedisModule, InjectRedis, RedisPubSub } from '@hasdfa/nestjs-bun/redis';
 
 @Injectable()
 class Cache {
@@ -354,7 +366,7 @@ bun add @nestjs/microservices@^12.6
 
 ```ts
 import { NestFactory } from '@nestjs/core';
-import { BunRedisClient, BunRedisServer } from 'nestjs-bun/microservices';
+import { BunRedisClient, BunRedisServer } from '@hasdfa/nestjs-bun/microservices';
 
 const config = { url: Bun.env.REDIS_URL };
 const service = await NestFactory.createMicroservice(AppModule, { strategy: new BunRedisServer(config) });
@@ -371,7 +383,7 @@ The transport exchanges requests, streaming replies, events, and packet metadata
 
 A `BunRedisClient` accepts up to `maxPendingRequests` (default 1024) simultaneous RPCs. The default `requestTimeoutMs` is 30,000 ms from registration to the first reply and between subsequent replies. Increase it for long-running calls. Set it to 0 only when the caller enforces its own deadline. A timeout or disconnect can leave the outcome of an operation unknown. The client does not replay requests. Use idempotent handlers before adding retries.
 
-Monitor `status` for connection changes. Bun may report a transient loss only when reconnecting. The transport waits for subscription restoration before reporting recovery. After retry exhaustion, close and reconnect the transport.
+Monitor `status` for connection changes. Bun may report a transient loss only when reconnecting. The transport waits for subscription restoration before reporting recovery. Without automatic Sentinel failover, close and reconnect the transport after retry exhaustion.
 
 ### Wildcards and stock Nest 11
 
@@ -388,13 +400,21 @@ BunRedisModule.forRoot({
 });
 ```
 
-Discovery runs once and reconnects use the same address. After a failover, writes fail with `READONLY` once Sentinel demotes the old master. If the old master is gone, the connection closes after retries. Restart the process, or `close()` and reconnect a transport, to discover the new master. A wrong Sentinel password is reported as “Connection closed”.
+By default discovery runs once. Reconnects use the same address. After a promotion, writes to the former master can fail with `READONLY`. Restart the module’s application or close and reconnect the transport to discover the new master.
 
-For automatic failover in messaging, use the stock Nest Redis transport with ioredis' `sentinels` and `name` options. Set positive `retryAttempts` and `retryDelay` on the server and each client. The retry window should cover failure detection (`down-after-milliseconds`, 30 seconds by default) and promotion.
+To follow promotions automatically, opt in on **both** sides of the microservice transport. Use the same master name and Sentinel list. This option does not change `BunRedisModule` or redirect previously injected clients.
 
 ```ts
-{ transport: Transport.REDIS, options: { sentinels: [{ host: 'sentinel', port: 26379 }], name: 'mymaster', retryAttempts: 120, retryDelay: 500 } }
+const config = {
+  url: Bun.env.REDIS_URL,
+  sentinel: { name: 'mymaster', sentinels: ['redis://sentinel-1:26379', 'redis://sentinel-2:26379'] },
+  sentinelFailover: true,
+};
+const server = new BunRedisServer(config);
+const client = new BunRedisClient(config);
 ```
+
+Each opted-in transport checks Sentinel and verifies the master role one second after the previous check finishes. Budget for those connections and grant the data client permission to run `ROLE`. A Sentinel outage alone leaves a working connection in place. If the current node reports a replica role, the transport disconnects while it looks for a master. The data client’s `options.connectionTimeout` bounds replacement setup (default 10 seconds). The transport handles reconnection itself and disables native reconnect and offline queuing. During a switch, interrupted calls fail, server subscriptions are recreated and `status` returns to `connected` after setup. An in-flight operation may already have run on the old master. Messages during the gap can be lost. Design retries around idempotent handlers.
 
 ### Redis Cluster
 
@@ -404,7 +424,7 @@ Classic pub/sub, pattern subscriptions, and the Redis transport work against a s
 
 ```ts
 import { Injectable, Module } from '@nestjs/common';
-import { BunCronModule, Cron } from 'nestjs-bun/cron';
+import { BunCronModule, Cron } from '@hasdfa/nestjs-bun/cron';
 
 @Injectable()
 class Tasks {
@@ -423,7 +443,7 @@ During Nest shutdown, the cron registry, PostgreSQL notification registry and ea
 ## Dispatcher tests
 
 ```ts
-import { inject } from 'nestjs-bun/testing';
+import { inject } from '@hasdfa/nestjs-bun/testing';
 
 const response = await inject(app, new Request('http://localhost/health'));
 console.log(await response.json());
@@ -477,8 +497,8 @@ In a Nest 11 CommonJS app that uses HTTP and WebSocket gateways, compile this en
 ```ts
 import 'reflect-metadata';
 import { NestFactory } from '@nestjs/core';
-import { BunAdapter } from 'nestjs-bun';
-import { BunWsAdapter } from 'nestjs-bun/ws';
+import { BunAdapter } from '@hasdfa/nestjs-bun';
+import { BunWsAdapter } from '@hasdfa/nestjs-bun/ws';
 import { AppModule } from './app.module';
 
 async function main() {
@@ -489,21 +509,21 @@ async function main() {
 void main();
 ```
 
-The release uses an ordered router inside one `Bun.serve` fetch handler. NestJS 10, Redis Cluster routing, automatic Sentinel failover, Socket.IO long polling on the shared port, and multer storage engines are outside its scope.
+The release uses an ordered router inside one `Bun.serve` fetch handler. NestJS 10, Redis Cluster routing, Socket.IO long polling on the shared port, and multer storage engines are outside its scope.
 
 ## Benchmarks
 
-These measurements cover the 0.1 release.
+See [native load checks](https://github.com/hasdfa/nestjs-bun/blob/main/bench/SOAK.md) for the sustained workload and Redis recovery test and [endurance checks](https://github.com/hasdfa/nestjs-bun/blob/main/bench/ENDURANCE.md) for two-hour HTTP and WebSocket runs. The comparative measurements below cover the 0.1 release.
 
-With Nest's default body parser enabled, `nestjs-bun` served a median 28,461 text requests/s, 28,547 JSON requests/s, and 24,315 params-and-query requests/s. The paired median throughput ratios against Fastify on Node 24 were 2.254×, 2.501×, and 2.167×.
+With Nest's default body parser enabled, `@hasdfa/nestjs-bun` served a median 28,461 text requests/s, 28,547 JSON requests/s, and 24,315 params-and-query requests/s. The paired median throughput ratios against Fastify on Node 24 were 2.254×, 2.501×, and 2.167×.
 
-`nestjs-bun` was slower than `@tsgonest/platform-bun@0.19.0` on text, JSON, and middleware + guard + interceptor (paired medians 0.915×, 0.932×, 0.897×, below 1.0 in every round) and on par on params + query, POST JSON, and POST + ValidationPipe (0.979×, 1.064×, 0.981×, with round ranges spanning 1.0). Against `nestjs-platform-bun@0.1.0` it was faster on POST JSON (2.449×) and POST + ValidationPipe (1.652×) and on par on the other four HTTP workloads (0.917–1.075×). It was faster than `@nathapp/nestjs-platform-bun@0.1.1` on all six (1.619–2.277×). Throughput across the six HTTP workloads was 0.508–0.824× raw `Bun.serve`.
+`@hasdfa/nestjs-bun` was slower than `@tsgonest/platform-bun@0.19.0` on text, JSON, and middleware + guard + interceptor (paired medians 0.915×, 0.932×, 0.897×, below 1.0 in every round) and on par on params + query, POST JSON, and POST + ValidationPipe (0.979×, 1.064×, 0.981×, with round ranges spanning 1.0). Against `nestjs-platform-bun@0.1.0` it was faster on POST JSON (2.449×) and POST + ValidationPipe (1.652×) and on par on the other four HTTP workloads (0.917–1.075×). It was faster than `@nathapp/nestjs-platform-bun@0.1.1` on all six (1.619–2.277×). Throughput across the six HTTP workloads was 0.508–0.824× raw `Bun.serve`.
 
 In the Postgres query workload, Bun SQL reached 0.803× of postgres.js (range 0.701–0.940×) and was on par with pg (1.075×, range 0.938–1.177×). Bun Redis reached 1.538× of ioredis (range 1.281–1.928×).
 
 Native WebSocket fan-out reached 86,850 deliveries/s, on par with Zaki's native adapter and Bun's platform-ws loop given the variation across rounds. The paired medians were 0.931× and 0.949×, with ranges of 0.867–1.170× and 0.920–1.052×.
 
-Measurements ran over loopback on a single shared VPS with two CPUs allotted to the server. WebSocket fan-out used stop-and-wait publication to 1,000 subscribers. The native HTTP routes experiment compared parser-disabled builds. Paired throughput was 1.040× on text, 0.990× on JSON, and 0.988× on params and query. The roadmap requires 1.100× on all three workloads. [Full results and reproduction commands](BENCHMARKS.md)
+Measurements ran over loopback on a single shared VPS with two CPUs allotted to the server. WebSocket fan-out used stop-and-wait publication to 1,000 subscribers. The native HTTP routes experiment compared parser-disabled builds. Paired throughput was 1.040× on text, 0.990× on JSON, and 0.988× on params and query. The roadmap requires 1.100× on all three workloads. [Full results and reproduction commands](https://github.com/hasdfa/nestjs-bun/blob/main/BENCHMARKS.md)
 
 ## Roadmap
 

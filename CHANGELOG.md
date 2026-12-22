@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.0
+
+- Stabilize the documented HTTP/1, WebSocket, multipart, SQL, Redis, microservice, cron and testing APIs for Nest 11 and 12. See [migration from 0.3](MIGRATION.md).
+- Add opt-in Sentinel master tracking to the Redis transport with `sentinelFailover: true`. Discovery remains one-shot by default and for module-injected clients.
+- Clear stale file headers before handling a `StreamableFile` error so clients can read the failure response and caches do not retain it.
+- Fix Socket.IO adapter declarations for Nest 11 projects that check dependency types. The shared-port Socket.IO adapter and HTTP/2 and HTTP/3 options remain experimental.
+- Test the published entry points, repeated Redis disconnects, Sentinel promotion and long-lived HTTP and WebSocket traffic.
+
 ## 0.3.0
 
 - Settle early raw response failures, propagate request cancellation and match empty trailing wildcards in routes, middleware and prefix exclusions.

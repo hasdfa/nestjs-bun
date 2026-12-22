@@ -1,6 +1,6 @@
 {
   "name": "nestjs-bun",
-  "version": "0.3.0",
+  "version": "1.0.0",
   "description": "Native Bun platform for NestJS",
   "type": "module",
   "license": "MIT",
@@ -42,7 +42,7 @@
     "./testing": { "types": "./dist/testing/inject.d.ts", "import": "./dist/testing/inject.js", "default": "./dist/testing/inject.js" },
     "./multipart": { "types": "./dist/multipart/index.d.ts", "import": "./dist/multipart/index.js", "default": "./dist/multipart/index.js" }
   },
-  "files": ["dist"],
+  "files": ["dist", "MIGRATION.md"],
   "dependencies": {
     "path-to-regexp": "^8.3.0"
   },

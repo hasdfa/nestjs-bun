@@ -9,11 +9,13 @@ import { BunSqlModule } from 'nestjs-bun/sql';
 import { BunRedisModule } from 'nestjs-bun/redis';
 import { BunRedisClient, BunRedisServer } from 'nestjs-bun/microservices';
 import { BunCronModule } from 'nestjs-bun/cron';
+import { FileInterceptor } from 'nestjs-bun/multipart';
 import { inject } from 'nestjs-bun/testing';
 
+assert.equal(typeof FileInterceptor('file'), 'function');
 assert.equal(typeof inject, 'function');
 const require = createRequire(import.meta.url);
-for (const path of ['', '/ws', '/sql', '/redis', '/microservices', '/cron', '/testing']) {
+for (const path of ['', '/ws', '/sql', '/redis', '/microservices', '/cron', '/testing', '/multipart']) {
   assert.ok(require('nestjs-bun' + path));
 }
 const guard = feature => new RegExp(feature + ' requires the Bun runtime');

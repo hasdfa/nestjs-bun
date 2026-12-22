@@ -1,7 +1,18 @@
-export type { BunAdapter, BunAdapterOptions } from 'nestjs-bun';
-export type { BunWsAdapter, BunWsOptions } from 'nestjs-bun/ws';
-export type { BunSqlModule, BunSqlOptions } from 'nestjs-bun/sql';
-export type { BunRedisModule, BunRedisOptions } from 'nestjs-bun/redis';
-export type { BunRedisTransportOptions } from 'nestjs-bun/microservices';
-export type { Cron } from 'nestjs-bun/cron';
+export type {
+  BunAdapter, BunAdapterOptions, BunHttpServer, BunRequestWrapper, BunResponseWrapper,
+  BunServeOptions, BunViewOptions, ExpressViewEngine, ViewData, ViewSettings,
+} from 'nestjs-bun';
+export type { BunWsAdapter, BunWsClient, BunWsOptions, BunWsServer, WsPayload } from 'nestjs-bun/ws';
+export type {
+  AnyFilesInterceptor, DiskStorageOptions, FileFieldsInterceptor, FileInterceptor, FilesInterceptor,
+  MultipartField, MultipartLimits, MultipartModule, MultipartOptions, NoFilesInterceptor, UploadedMultipartFile,
+  diskStorage, memoryStorage,
+} from 'nestjs-bun/multipart';
+export type { BunSqlModule, BunSqlOptions, BunSqlAsyncOptions, InjectSql, OnPgNotify } from 'nestjs-bun/sql';
+export type {
+  BunRedisModule, BunRedisOptions, BunRedisAsyncOptions, BunRedisConnectionOptions,
+  BunRedisSentinelOptions, InjectRedis, InjectRedisPubSub, RedisPubSub,
+} from 'nestjs-bun/redis';
+export type { BunRedisClient, BunRedisServer, BunRedisTransportOptions } from 'nestjs-bun/microservices';
+export type { BunCronModule, Cron } from 'nestjs-bun/cron';
 export type { inject } from 'nestjs-bun/testing';

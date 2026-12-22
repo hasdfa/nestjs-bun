@@ -51,9 +51,6 @@ jobs:
             --output .tmp/bin/oha
           echo '85c6eb98066b8c8bd513b2dd96fafd8f9863249ea653606bae1ca2e3a75c43d2  .tmp/bin/oha' | sha256sum --check
           chmod +x .tmp/bin/oha
-          for vendor in tsgonest nathapp zaki; do
-            bun install --frozen-lockfile --omit peer --cwd "bench/prior-art/$vendor"
-          done
       - name: Benchmark smoke
         if: matrix.bun == '1.4.5'
         run: |
@@ -62,7 +59,7 @@ jobs:
           set -a
           source .tmp/.service-env
           set +a
-          OHA=.tmp/bin/oha bun bench/run.ts --quick
+          OHA=.tmp/bin/oha bun bench/run.ts --quick --soak
 
   nest-compat:
     if: github.event_name != 'schedule'

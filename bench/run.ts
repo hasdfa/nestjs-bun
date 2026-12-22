@@ -288,6 +288,8 @@ function httpLoad(url: URL, scenario: Scenario, duration: number, sampling?: Gen
   return jsonProcess<OhaResult>([
     ...onGenerator, oha, '--no-tui', '--output-format', 'json', '--http-version', '1.1',
     '--worker-threads', String(generatorCores.length),
+    // Keep the smoke test below saturation on shared CI runners.
+    ...(quick && soak ? ['-q', '1000'] : []),
     '-c', String(connections), '-z', duration + 's', '-w', '-t', '5s', ...input, String(url),
   ], (duration + 8) * 1000, sampling);
 }

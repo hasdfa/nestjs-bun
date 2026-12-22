@@ -50,7 +50,11 @@ async function bounded(client: Bun.RedisClient, command: string, args: string[],
   }
 }
 
-export async function resolveSentinel({ url, options, sentinel }: BunRedisConnectionOptions, signal?: AbortSignal) {
+export async function resolveSentinel(
+  { url, options, sentinel }: BunRedisConnectionOptions,
+  signal?: AbortSignal,
+  onReplica?: (url: string) => void | Promise<void>,
+) {
   requireBun('BunRedisModule');
   if (!sentinel?.sentinels.length) throw new Error('Redis Sentinel requires at least one Sentinel');
   if (!url) throw new Error('Redis Sentinel requires a data-node URL');
@@ -91,6 +95,7 @@ export async function resolveSentinel({ url, options, sentinel }: BunRedisConnec
       if (signal?.aborted) throw closed();
       const kind: unknown = Array.isArray(role) ? role[0] : undefined;
       if (kind === 'master') return { url: candidate, options };
+      if (kind === 'slave' || kind === 'replica') await onReplica?.(candidate);
       const actual = kind === 'slave' || kind === 'replica' || kind === 'sentinel' ? kind : 'unknown role';
       failures.push(label + ': ' + new URL(candidate).host + ' is a ' + actual + ', not a master');
     } catch (error) {

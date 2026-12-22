@@ -3,8 +3,8 @@ import { Logger } from '@nestjs/common';
 import { ClientProxy } from '@nestjs/microservices';
 import type { IncomingResponse, ReadPacket, RedisEvents, WritePacket } from '@nestjs/microservices';
 import { requireBun } from '../internal/runtime.js';
-import { RedisLinks, parsePacket, replyChannel } from './connection.js';
-import type { BunRedisTransportOptions, ConnectionStatus } from './connection.js';
+import { RedisSession, parsePacket, replyChannel } from './connection.js';
+import type { BunRedisTransportOptions, ConnectionStatus, RedisLinks } from './connection.js';
 
 type Pending = { timer?: ReturnType<typeof setTimeout>; channel: string; callback: (response: WritePacket) => void };
 type ReplySubscription = { count: number; ready: Promise<() => Promise<void>>; closing?: Promise<void> };
@@ -17,8 +17,9 @@ export class BunRedisClient extends ClientProxy<RedisEvents, ConnectionStatus> {
   private closingCount = 0;
   private readonly timeoutMs: number;
   private readonly maxPending: number;
-  private links?: RedisLinks;
-  private ready?: Promise<void>;
+  private session?: RedisSession;
+
+  private get links() { return this.session?.links; }
 
   constructor(private readonly options: BunRedisTransportOptions = {}) {
     super();
@@ -43,47 +44,47 @@ export class BunRedisClient extends ClientProxy<RedisEvents, ConnectionStatus> {
     return [this.links?.publisher, this.links?.subscriber] as T;
   }
 
-  connect() {
-    if (this.ready) return this.ready.then(() => {
-      if (!this.links?.connected) throw new Error('Redis client is disconnected');
-    });
-    let started = false;
-    const links = this.links = new RedisLinks(this.options, (event, client) => {
-      this.events.emit(event, client);
-      if (!started) return;
-      this._status$.next(links.connected ? 'connected' : 'disconnected');
-      if (event === 'close') {
-        const err = new Error('Redis client disconnected during request');
-        for (const { callback } of Array.from(this.pending.values())) callback({ err, isDisposed: true });
-      }
-    });
-    return this.ready = links.ready.then(() => {
-      if (this.links !== links) throw new Error('Redis client closed during startup');
-      if (!links.connected) throw new Error('Redis client disconnected during startup');
-      started = true;
-      this._status$.next('connected');
-    }).catch(async error => {
-      if (this.links === links) await this.close();
+  async connect() {
+    if (!this.session) {
+      this.session = new RedisSession(this.options, (event, client) => {
+        this.events.emit(event, client);
+        if (event === 'close' && this.links) {
+          const err = new Error('Redis client disconnected during request');
+          for (const { callback } of Array.from(this.pending.values())) callback({ err, isDisposed: true });
+        }
+      }, value => {
+        if (!this.links) this.clearRequests(new Error('Redis client disconnected during request'));
+        this._status$.next(value);
+      });
+    }
+    const session = this.session;
+    try {
+      await session.ready;
+    } catch (error) {
+      if (this.session === session) await this.close();
       throw error;
-    });
+    }
+    if (this.session !== session || !this.links?.connected) throw new Error('Redis client is disconnected');
   }
 
-  async close() {
-    const links = this.links;
-    this.links = undefined;
-    this.ready = undefined;
+  private clearRequests(error: Error) {
     this.subscriptions.clear();
     this.closingCount = 0;
-    const error = new Error('Redis client closed');
     const pending = [...this.pending.values()];
     this.pending.clear();
     for (const { callback, timer } of pending) {
       clearTimeout(timer);
       callback({ err: error, isDisposed: true });
     }
-    if (!links) return;
-    await links.close();
-    this._status$.next('disconnected');
+  }
+
+  async close() {
+    const session = this.session;
+    this.session = undefined;
+    this.clearRequests(new Error('Redis client closed'));
+    if (!session) return;
+    await session.close();
+    if (!this.session) this._status$.next('disconnected');
   }
 
   protected async dispatchEvent<T>(packet: ReadPacket): Promise<T> {

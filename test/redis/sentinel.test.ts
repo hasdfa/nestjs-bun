@@ -89,6 +89,7 @@ test.skipIf(!sentinelUrl)('the module skips failed Sentinels and connects to the
 
 test.skipIf(!sentinelUrl)('the module rejects a replica still reported as master by Sentinel', async () => {
   const sentinel = new Bun.RedisClient(sentinelUrl);
+  const monitoring = new BunRedisClient({ ...config, sentinelFailover: true });
   try {
     const { master, primary, replica, secondary } = await setupNodes(sentinel);
     const waitForReplica = () => waitFor(async () => {
@@ -99,10 +100,14 @@ test.skipIf(!sentinelUrl)('the module rejects a replica still reported as master
       await Promise.all([primary.connect(), secondary.connect()]);
       expect(await primary.send('ROLE', [])).toMatchObject(['master', expect.anything(), expect.anything()]);
       await waitForReplica();
+      await monitoring.connect();
+      const [old] = monitoring.unwrap<[Bun.RedisClient]>();
       try {
         await primary.send('REPLICAOF', [replica.host, replica.port]);
         await secondary.send('REPLICAOF', master);
         await expect(application().then(app => app.close())).rejects.toThrow('is a slave, not a master');
+        await waitFor(async () => !old.connected);
+        await expect(monitoring.connect()).rejects.toThrow('disconnected');
       } finally {
         await primary.send('REPLICAOF', ['NO', 'ONE']);
         await secondary.send('REPLICAOF', master);
@@ -113,6 +118,7 @@ test.skipIf(!sentinelUrl)('the module rejects a replica still reported as master
       secondary.close();
     }
   } finally {
+    await monitoring.close();
     sentinel.close();
   }
 }, 75_000);
@@ -224,12 +230,149 @@ test.skipIf(!sentinelUrl)('the wildcard transport serves requests and events thr
   }
 });
 
-test.skipIf(!sentinelUrl)('only a fresh Sentinel connection discovers a promoted master', async () => {
+function listen(server: BunRedisServer) {
+  return new Promise<void>((resolve, reject) => void server.listen(error => error ? reject(error) : resolve()));
+}
+
+test('automatic failover requires Sentinel on both transports', async () => {
+  const options = { sentinelFailover: true };
+  await expect(new BunRedisClient(options).connect()).rejects.toThrow('sentinelFailover requires sentinel');
+  await expect(listen(new BunRedisServer(options))).rejects.toThrow('sentinelFailover requires sentinel');
+});
+
+test.skipIf(!sentinelUrl)('closing during a stalled duplicate is bounded and closes the late subscriber', async () => {
+  const started = Promise.withResolvers<void>();
+  const resume = Promise.withResolvers<Bun.RedisClient>();
+  const client = new BunRedisClient({ ...config, sentinelFailover: true });
+  const late = new Bun.RedisClient(sentinelUrl);
+  await late.connect();
+  const duplicate = spyOn(Bun.RedisClient.prototype, 'duplicate').mockImplementationOnce(() => {
+    started.resolve();
+    return resume.promise;
+  });
+  const states: string[] = [];
+  const status = client.status.subscribe(value => states.push(value));
+  try {
+    const pending = client.connect().catch((error: unknown) => error);
+    await started.promise;
+    const start = performance.now();
+    const closing = client.close();
+    await client.connect();
+    await closing;
+    expect(performance.now() - start).toBeLessThan(1500);
+    expect(states.at(-1)).toBe('connected');
+    expect(await pending).toBeInstanceOf(Error);
+    resume.resolve(late);
+    await waitFor(async () => !late.connected);
+  } finally {
+    duplicate.mockRestore();
+    resume.resolve(late);
+    status.unsubscribe();
+    late.close();
+    await client.close();
+  }
+});
+
+test.skipIf(!sentinelUrl)('monitor keeps a working connection during a Sentinel outage and cancels pending probes', async () => {
+  const opened = Promise.withResolvers<void>();
+  using silent = silentServer(opened.resolve);
+  const sentinels = [sentinelUrl];
+  const client = new BunRedisClient({
+    url: dataUrl, sentinel: { name, sentinels, options: { connectionTimeout: 5000 } }, sentinelFailover: true,
+  });
+  try {
+    await client.connect();
+    const [original] = client.unwrap<[Bun.RedisClient]>();
+    sentinels[0] = silent.url;
+    await opened.promise;
+    await client.connect();
+    expect(client.unwrap<[Bun.RedisClient]>()[0]).toBe(original);
+    const start = performance.now();
+    await client.close();
+    expect(performance.now() - start).toBeLessThan(750);
+    expect(original.connected).toBe(false);
+  } finally {
+    await client.close();
+  }
+});
+
+test.skipIf(!sentinelUrl)('failed or stalled replacement subscriptions are retried before reporting ready', async () => {
+  const server = new BunRedisServer({ ...config, sentinelFailover: true, options: { connectionTimeout: 500 } });
+  const client = new BunRedisClient(config);
+  const states: string[] = [];
+  const status = server.status.subscribe(value => states.push(value));
+  const closes: string[] = [];
+  server.on('close', link => closes.push(link));
+  const subscribe = RedisPubSub.prototype.subscribe;
+  const stalled = Promise.withResolvers<void>();
+  const entered = Promise.withResolvers<void>();
+  let attempts = 0;
+  let firstAttemptCloses: string[] = [];
+  server.addHandler('retry', async (value: string) => value);
+  const probe = spyOn(RedisPubSub.prototype, 'subscribe').mockImplementation(async function (this: RedisPubSub, key, handler) {
+    if (key === 'retry') {
+      attempts++;
+      if (attempts === 2) {
+        firstAttemptCloses = [...closes];
+        throw new Error('registration failed');
+      }
+      if (attempts === 3) {
+        entered.resolve();
+        await stalled.promise;
+      }
+    }
+    return subscribe.call(this, key, handler);
+  });
+  try {
+    await listen(server);
+    const [publisher, subscriber] = server.unwrap<[Bun.RedisClient, Bun.RedisClient]>();
+    await publisher.send('CLIENT', ['KILL', 'ID', String(await subscriber.send('CLIENT', ['ID']))]);
+    await entered.promise;
+    expect(states).toEqual(['connected', 'disconnected']);
+    expect(firstAttemptCloses).toEqual(['sub', 'pub']);
+    await expect(listen(server)).rejects.toThrow('disconnected');
+    await waitFor(async () => states.length === 3);
+    expect(attempts).toBe(4);
+    expect(states.at(-1)).toBe('connected');
+    expect(await lastValueFrom(client.send('retry', 'ok').pipe(timeout(1500)))).toBe('ok');
+  } finally {
+    stalled.resolve();
+    probe.mockRestore();
+    status.unsubscribe();
+    await Promise.all([client.close(), server.close()]);
+  }
+}, 15_000);
+
+test.skipIf(!sentinelUrl)('opted-in transports follow a promoted master while a module stays pinned', async () => {
   const sentinel = new Bun.RedisClient(sentinelUrl);
   const oldApp = await application();
+  const options = { ...config, sentinelFailover: true };
+  const server = new BunRedisServer(options);
+  const wildcard = new BunRedisServer({ ...options, wildcards: true });
+  const client = new BunRedisClient({ ...options, maxPendingRequests: 1 });
+  const started = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const calls: string[] = [];
+  server.addHandler('echo', async (data: string) => {
+    calls.push(data);
+    if (data === 'pending') {
+      started.resolve();
+      await release.promise;
+    }
+    return data;
+  });
+  wildcard.addHandler('wild.*', async (value: string) => value);
+  const transports = [server, wildcard, client];
+  const states = transports.map(() => [] as string[]);
+  const subscriptions = transports.map((transport, index) => transport.status.subscribe(state => states[index].push(state)));
   try {
     const original = oldApp.get<Bun.RedisClient>('nestjs-bun.redis:');
     await original.set('sentinel-failover', 'before');
+    await Promise.all([listen(server), listen(wildcard), client.connect()]);
+    const old = transports.map(transport => transport.unwrap<[Bun.RedisClient]>()[0]);
+    const deferred = server.getHandlerByPattern('echo')!;
+    const interrupted = lastValueFrom(client.send('echo', 'pending')).catch((error: unknown) => error);
+    await started.promise;
     await sentinel.send('SENTINEL', ['FAILOVER', name]);
     await waitFor(async () => (await original.send('ROLE', []) as unknown[])[0] === 'slave');
     const error: unknown = await original.set('sentinel-failover', 'old').catch((error: unknown) => error);
@@ -244,8 +387,23 @@ test.skipIf(!sentinelUrl)('only a fresh Sentinel connection discovers a promoted
     } finally {
       await freshApp.close();
     }
+    await waitFor(async () => states.every(log => log.includes('disconnected') && log.at(-1) === 'connected'));
+    expect(await interrupted).toMatchObject({ message: 'Redis client disconnected during request' });
+    release.resolve();
+    for (const previous of old) expect(previous.connected).toBe(false);
+    for (const transport of transports) {
+      const [publisher] = transport.unwrap<[Bun.RedisClient]>();
+      expect((await publisher.send('ROLE', []) as unknown[])[0]).toBe('master');
+    }
+    expect(await lastValueFrom(client.send('echo', 'fresh').pipe(timeout(1500)))).toBe('fresh');
+    expect(await lastValueFrom(client.send('wild.echo', 'fresh').pipe(timeout(1500)))).toBe('fresh');
+    await deferred('stale');
+    expect(calls).toEqual(['pending', 'fresh']);
   } finally {
+    release.resolve();
+    for (const subscription of subscriptions) subscription.unsubscribe();
+    await Promise.all(transports.map(transport => transport.close()));
     await oldApp.close();
     sentinel.close();
   }
-}, 60_000);
+}, 75_000);

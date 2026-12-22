@@ -1,16 +1,17 @@
-import { isObservable, takeUntil } from 'rxjs';
+import { EMPTY, isObservable, takeUntil } from 'rxjs';
 import { EventEmitter } from 'node:events';
 import { RedisContext, Server, Transport } from '@nestjs/microservices';
 import type { IncomingEvent, IncomingRequest, RedisEvents, WritePacket } from '@nestjs/microservices';
 import { requireBun } from '../internal/runtime.js';
-import { RedisLinks, parsePacket, replyChannel } from './connection.js';
-import type { BunRedisTransportOptions, ConnectionStatus } from './connection.js';
+import { RedisSession, parsePacket, replyChannel } from './connection.js';
+import type { BunRedisTransportOptions, ConnectionStatus, RedisLinks } from './connection.js';
 
 export class BunRedisServer extends Server<RedisEvents, ConnectionStatus> {
   transportId = Transport.REDIS;
   private readonly events = new EventEmitter();
-  private links?: RedisLinks;
-  private ready?: Promise<void>;
+  private session?: RedisSession;
+
+  private get links() { return this.session?.links; }
 
   constructor(private readonly options: BunRedisTransportOptions = {}) {
     super();
@@ -33,26 +34,24 @@ export class BunRedisServer extends Server<RedisEvents, ConnectionStatus> {
     if (!handler || !links) return handler;
     // Both Nest 11 and 12 subscribe internally, including event handlers.
     return Object.assign(async (data: unknown, context?: unknown) => {
+      if (this.links !== links) return EMPTY;
       const result: unknown = await handler(data, context);
       return isObservable(result) ? result.pipe(takeUntil(links.shutdown)) : result;
     }, handler);
   }
 
   async listen(callback: (error?: unknown) => void) {
-    if (!this.ready) {
-      let started = false;
-      const links = this.links = new RedisLinks(this.options, (event, client) => {
-        this.events.emit(event, client);
-        if (started) this._status$.next(links.connected ? 'connected' : 'disconnected');
-      }, this.options.wildcards === true);
-      this.ready = this.start(links).then(() => { started = true; }).catch(async error => {
-        if (this.links === links) await this.close();
+    try {
+      this.session ??= new RedisSession(this.options,
+        (event, client) => this.events.emit(event, client),
+        value => this._status$.next(value),
+        links => this.subscribe(links));
+      const session = this.session;
+      await session.ready.catch(async error => {
+        if (this.session === session) await this.close();
         throw error;
       });
-    }
-    try {
-      await this.ready;
-      if (!this.links?.connected) throw new Error('Redis server is disconnected');
+      if (this.session !== session || !this.links?.connected) throw new Error('Redis server is disconnected');
     } catch (error) {
       callback(error);
       return;
@@ -60,24 +59,19 @@ export class BunRedisServer extends Server<RedisEvents, ConnectionStatus> {
     callback();
   }
 
-  private async start(links: RedisLinks) {
-    await links.ready;
+  private async subscribe(links: RedisLinks) {
     await Promise.all([...this.getHandlers().keys()].map(channel =>
       this.options.wildcards === true
         ? links.pubSub.psubscribe(channel, (content, concrete, pattern) => this.handleMessage(links, pattern, content, concrete))
         : links.pubSub.subscribe(channel, content => this.handleMessage(links, channel, content))));
-    if (this.links !== links) throw new Error('Redis server closed during startup');
-    if (!links.connected) throw new Error('Redis server disconnected during startup');
-    this._status$.next('connected');
   }
 
   async close() {
-    const links = this.links;
-    this.links = undefined;
-    this.ready = undefined;
-    if (!links) return;
-    await links.close();
-    this._status$.next('disconnected');
+    const session = this.session;
+    this.session = undefined;
+    if (!session) return;
+    await session.close();
+    if (!this.session) this._status$.next('disconnected');
   }
 
   private async handleMessage(links: RedisLinks, subscription: string, content: string, concreteChannel?: string) {

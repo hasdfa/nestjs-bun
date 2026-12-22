@@ -35,3 +35,17 @@ All 4,298,547 HTTP requests across the four measured windows returned the expect
 All 1,000 WebSocket subscribers received all 4,640 publications. The p99 time to deliver one publication to the whole group was 24.47 ms.
 
 With the same disposable Redis fixture, run `bun test test/microservices/redis-recovery.test.ts` to check ten consecutive subscriber disconnects. The test interrupts one in-flight request per cycle, waits for both transports to reconnect and verifies ten fresh requests. It covers subscription recovery while the Redis master stays available.
+
+## 1.0 release candidate
+
+On December 22, the [release candidate](results/soak/2026-12-22T23-20-52.347Z.json) ran on Bun 1.5.0, Nest 12.6.3 and oha 1.17.0 with 128 HTTP connections. All 4,768,825 measured HTTP requests returned the expected status. All 1,000 WebSocket subscribers received all 5,838 publications, giving 5,838,000 deliveries. The WebSocket p99 measures time until the last subscriber received a publication.
+
+| Workload | Requests or deliveries/s | p99 (ms) |
+| --- | ---: | ---: |
+| JSON | 34,701 | 14.36 |
+| Validated POST | 11,617 | 23.77 |
+| PostgreSQL | 6,991 | 62.56 |
+| Redis | 26,155 | 14.78 |
+| WebSocket fan-out | 97,296 | 19.48 |
+
+During an [earlier run](results/soak/2026-12-22T23-12-52.235Z.json), local test suites and TypeScript builds shared the host. All 3,194,900 HTTP requests and 4,155,000 deliveries succeeded. JSON throughput was 22,714 requests/s. The table uses the repeat run after those jobs finished. Two low-rate endurance checks ran throughout both measurements. Host contention varies, so these runs cannot establish a speedup over earlier versions.

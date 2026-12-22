@@ -1,6 +1,6 @@
 {
   "name": "nestjs-bun",
-  "version": "0.1.0",
+  "version": "0.3.0",
   "description": "Native Bun platform for NestJS",
   "type": "module",
   "license": "MIT",
@@ -11,6 +11,20 @@
   "engines": {
     "bun": ">=1.4.3"
   },
+  "main": "./dist/http/index.js",
+  "types": "./dist/http/index.d.ts",
+  "typesVersions": {
+    "*": {
+      "ws": ["./dist/ws/index.d.ts"],
+      "socket.io": ["./dist/socket.io/index.d.ts"],
+      "sql": ["./dist/sql/index.d.ts"],
+      "redis": ["./dist/redis/index.d.ts"],
+      "microservices": ["./dist/microservices/index.d.ts"],
+      "cron": ["./dist/cron/index.d.ts"],
+      "testing": ["./dist/testing/inject.d.ts"],
+      "multipart": ["./dist/multipart/index.d.ts"]
+    }
+  },
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit -p tsconfig.json",
@@ -18,33 +32,47 @@
     "test": "bun test"
   },
   "exports": {
-    ".": { "types": "./dist/http/index.d.ts", "import": "./dist/http/index.js" },
-    "./ws": { "types": "./dist/ws/index.d.ts", "import": "./dist/ws/index.js" },
-    "./sql": { "types": "./dist/sql/index.d.ts", "import": "./dist/sql/index.js" },
-    "./redis": { "types": "./dist/redis/index.d.ts", "import": "./dist/redis/index.js" },
-    "./microservices": { "types": "./dist/microservices/index.d.ts", "import": "./dist/microservices/index.js" },
-    "./cron": { "types": "./dist/cron/index.d.ts", "import": "./dist/cron/index.js" },
-    "./testing": { "types": "./dist/testing/inject.d.ts", "import": "./dist/testing/inject.js" }
+    ".": { "types": "./dist/http/index.d.ts", "import": "./dist/http/index.js", "default": "./dist/http/index.js" },
+    "./ws": { "types": "./dist/ws/index.d.ts", "import": "./dist/ws/index.js", "default": "./dist/ws/index.js" },
+    "./socket.io": { "types": "./dist/socket.io/index.d.ts", "import": "./dist/socket.io/index.js", "default": "./dist/socket.io/index.js" },
+    "./sql": { "types": "./dist/sql/index.d.ts", "import": "./dist/sql/index.js", "default": "./dist/sql/index.js" },
+    "./redis": { "types": "./dist/redis/index.d.ts", "import": "./dist/redis/index.js", "default": "./dist/redis/index.js" },
+    "./microservices": { "types": "./dist/microservices/index.d.ts", "import": "./dist/microservices/index.js", "default": "./dist/microservices/index.js" },
+    "./cron": { "types": "./dist/cron/index.d.ts", "import": "./dist/cron/index.js", "default": "./dist/cron/index.js" },
+    "./testing": { "types": "./dist/testing/inject.d.ts", "import": "./dist/testing/inject.js", "default": "./dist/testing/inject.js" },
+    "./multipart": { "types": "./dist/multipart/index.d.ts", "import": "./dist/multipart/index.js", "default": "./dist/multipart/index.js" }
   },
   "files": ["dist"],
   "dependencies": {
     "path-to-regexp": "^8.3.0"
   },
   "peerDependencies": {
-    "@nestjs/common": "^12.6.0",
-    "@nestjs/core": "^12.6.0",
-    "@nestjs/microservices": "^12.6.0",
-    "@nestjs/websockets": "^12.6.0",
+    "@nestjs/common": "^11.0.1 || ^12.6.0",
+    "@nestjs/core": "^11.0.1 || ^12.6.0",
+    "@nestjs/microservices": "^11.0.1 || ^12.6.0",
+    "@nestjs/platform-socket.io": "^11.0.1 || ^12.6.0",
+    "@nestjs/websockets": "^11.0.1 || ^12.6.0",
+    "@socket.io/bun-engine": "0.1.2",
     "@types/bun": "^1.4.3",
-    "reflect-metadata": "^0.2.2",
-    "rxjs": "^7.8.1"
+    "reflect-metadata": "^0.1.13 || ^0.2.2",
+    "rxjs": "^7.8.1",
+    "socket.io": "^4.8.0"
   },
   "peerDependenciesMeta": {
     "@types/bun": { "optional": true },
     "@nestjs/microservices": {
       "optional": true
     },
+    "@nestjs/platform-socket.io": {
+      "optional": true
+    },
     "@nestjs/websockets": {
+      "optional": true
+    },
+    "@socket.io/bun-engine": {
+      "optional": true
+    },
+    "socket.io": {
       "optional": true
     }
   },
@@ -58,19 +86,24 @@
     "@nestjs/platform-socket.io": "12.6.3",
     "@nestjs/platform-ws": "12.6.3",
     "@nestjs/websockets": "12.6.3",
+    "@socket.io/bun-engine": "0.1.2",
     "@types/bun": "1.4.5",
     "@types/cookie-parser": "^1.4.10",
     "@types/pg": "^8.23.1",
     "class-transformer": "^0.5.1",
     "class-validator": "^0.15.1",
     "cookie-parser": "^1.4.7",
+    "ejs": "^7.0.2",
+    "hbs": "^4.4.0",
     "helmet": "^9.0.0",
     "ioredis": "^6.1.1",
     "oxlint": "^1.97.0",
     "pg": "^8.23.1",
     "postgres": "^4.3.0",
+    "pug": "^3.0.4",
     "reflect-metadata": "0.2.2",
     "rxjs": "7.8.2",
+    "socket.io": "4.8.4",
     "socket.io-client": "^4.8.4",
     "typescript": "^6.0.0"
   }

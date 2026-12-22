@@ -1,14 +1,17 @@
 import { EventEmitter } from 'node:events';
+import { Logger } from '@nestjs/common';
 import { BunWsClient } from './client.js';
 import type { WsPayload } from './client.js';
 import type { BunUpgrade, UpgradeFactory } from '../http/upgrade.js';
 
-export type WsMessage = { event: string; data?: unknown };
+export const ackKey = Symbol('ack');
+export type WsMessage = { event: string; data?: unknown; [ackKey]?: (response?: unknown) => void };
 
 let serverId = 0;
 
 export class BunWsServer extends EventEmitter {
   readonly clients = new Set<BunWsClient>();
+  private readonly logger = new Logger(BunWsServer.name);
   private readonly topicPrefix = `nest:${++serverId}:`;
   private closing?: Promise<void>;
 
@@ -47,24 +50,53 @@ export class BunWsServer extends EventEmitter {
           return;
         }
         if (message && typeof message === 'object' && 'event' in message && typeof message.event === 'string') {
+          const id = 'id' in message ? message.id : undefined;
+          if (typeof id === 'string' || (typeof id === 'number' && Number.isFinite(id))) {
+            const peer = client;
+            let sent = false;
+            (message as WsMessage)[ackKey] = data => {
+              if (sent || peer.readyState !== 1) return;
+              try {
+                const payload = JSON.stringify({ id, data });
+                if (sent) return;
+                sent = true;
+                peer.send(payload);
+              } catch (error) {
+                this.logger.error(error);
+              }
+            };
+          }
           client.emit('message', message);
         }
       },
-      close: (_code, reason) => {
-        if (!client) return;
-        this.clients.delete(client);
-        client.emit('disconnect', reason);
+      close: (code, reason) => {
+        if (!client || !this.clients.delete(client)) return;
+        client.emit('disconnect', reason, code);
       },
     };
   };
 
-  close(callback?: (error?: unknown) => void) {
+  close(callback?: (error?: unknown) => void, force = false) {
     if (!this.closing) {
       const clients = [...this.clients];
       const disconnected = clients.map(client => new Promise<void>(resolve => client.once('disconnect', resolve)));
       this.closing = Promise.resolve().then(async () => {
-        for (const client of clients) client.terminate();
-        await Promise.all([this.release(), ...disconnected]);
+        for (const client of clients) {
+          if (force) client.terminate();
+          else client.close(1001, 'Going away');
+        }
+        const timer = setTimeout(() => {
+          for (const client of this.clients) {
+            client.terminate();
+            if (this.clients.delete(client)) client.emit('disconnect', 'Shutdown timeout', 1006);
+          }
+        }, 1_000);
+        try {
+          await Promise.all(disconnected);
+        } finally {
+          clearTimeout(timer);
+        }
+        await this.release();
         this.emit('close');
       });
     }

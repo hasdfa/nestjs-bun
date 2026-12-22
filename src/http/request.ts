@@ -1,7 +1,14 @@
 import { EventEmitter } from 'node:events';
 import { parse } from 'node:querystring';
 
+type CloseListener = (...args: unknown[]) => void;
+
+function closeOnly(event: 'close') {
+  if (event !== 'close') throw new TypeError('BunRequestWrapper only supports close listeners');
+}
+
 class RequestSocket extends EventEmitter {
+  #late?: { listener: CloseListener }[];
   constructor(
     private readonly request: Request,
     private readonly server?: Bun.Server<unknown>,
@@ -12,6 +19,40 @@ class RequestSocket extends EventEmitter {
 
   get destroyed() {
     return this.request.signal.aborted;
+  }
+
+  setKeepAlive() { return this; }
+  setNoDelay() { return this; }
+
+  override on(event: string | symbol, listener: CloseListener) {
+    if (event !== 'close' || !this.destroyed) return super.on(event, listener);
+    // Early Nest 11 attaches the SSE listener after guards have run.
+    const registrations = this.#late ??= [];
+    const registration = { listener };
+    registrations.push(registration);
+    queueMicrotask(() => {
+      const index = registrations.indexOf(registration);
+      if (index === -1) return;
+      registrations.splice(index, 1);
+      listener.call(this);
+    });
+    return this;
+  }
+
+  override removeListener(event: string | symbol, listener: CloseListener) {
+    if (event === 'close' && this.#late?.length) {
+      const index = this.#late.findLastIndex(registration =>
+        registration.listener === listener || (registration.listener as { listener?: CloseListener }).listener === listener);
+      if (index !== -1) {
+        this.#late.splice(index, 1);
+        return this;
+      }
+    }
+    return super.removeListener(event, listener);
+  }
+
+  override off(event: string | symbol, listener: CloseListener) {
+    return this.removeListener(event, listener);
   }
 
   setTimeout(milliseconds: number) {
@@ -35,6 +76,8 @@ export class BunRequestWrapper {
   readonly url: string;
   readonly originalUrl: string;
   body?: unknown;
+  file?: unknown;
+  files?: unknown;
   rawBody?: Buffer;
 
   #headers?: Record<string, string>;
@@ -80,6 +123,28 @@ export class BunRequestWrapper {
 
   get ip() {
     return this.server?.requestIP(this.native)?.address;
+  }
+
+  on(event: 'close', listener: CloseListener) {
+    closeOnly(event);
+    this.socket.on(event, listener);
+    return this;
+  }
+
+  once(event: 'close', listener: CloseListener) {
+    closeOnly(event);
+    this.socket.once(event, listener);
+    return this;
+  }
+
+  removeListener(event: 'close', listener: CloseListener) {
+    closeOnly(event);
+    this.socket.removeListener(event, listener);
+    return this;
+  }
+
+  off(event: 'close', listener: CloseListener) {
+    return this.removeListener(event, listener);
   }
 
   get socket() {

@@ -163,3 +163,34 @@ test('a non-Postgres handler fails startup and unlistens earlier successful regi
     await app.close();
   }
 });
+
+test('shutdown lets an active notification finish using its pool', async () => {
+  const started = Promise.withResolvers<void>();
+  const resume = Promise.withResolvers<void>();
+  let completed = false;
+  @Injectable()
+  class Notifications {
+    constructor(@InjectSql() readonly sql: Bun.SQL) {}
+
+    @OnPgNotify('shutdown_test')
+    async handle() {
+      started.resolve();
+      await resume.promise;
+      await this.sql`SELECT 1`;
+      completed = true;
+    }
+  }
+  @Module({ imports: [BunSqlModule.forRoot({ url: postgresUrl() })], providers: [Notifications] })
+  class AppModule {}
+  const app = await NestFactory.createApplicationContext(AppModule, nestOptions);
+  try {
+    await app.get(Notifications).sql.notify('shutdown_test', 'start');
+    await started.promise;
+  } finally {
+    const closing = app.close();
+    await Bun.sleep(30);
+    resume.resolve();
+    await closing;
+  }
+  expect(completed).toBe(true);
+});

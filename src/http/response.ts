@@ -1,4 +1,4 @@
-import { Readable } from 'node:stream';
+import { addAbortSignal, Readable } from 'node:stream';
 import type { ReadableStreamDefaultReader } from 'node:stream/web';
 import type { StreamableFile } from '@nestjs/common';
 import { BunRawResponse } from './raw-response.js';
@@ -22,7 +22,12 @@ export class BunResponseWrapper {
   }
 
   get raw() {
-    return this.#raw ??= new BunRawResponse(this);
+    if (!this.#raw) {
+      this.#raw = new BunRawResponse(this);
+      const signal = this.signal;
+      if (signal) addAbortSignal(signal, this.#raw);
+    }
+    return this.#raw;
   }
 
   get destroyed() {

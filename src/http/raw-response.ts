@@ -1,4 +1,5 @@
-import { Writable } from 'node:stream';
+import { finished, Writable } from 'node:stream';
+import type { Readable } from 'node:stream';
 import type { BunResponseWrapper } from './response.js';
 
 type NodeHeaders = Record<string, string | number | readonly string[] | undefined>;
@@ -7,10 +8,16 @@ type WriteCallback = (error?: Error | null) => void;
 export class BunRawResponse extends Writable {
   #controller?: ReadableStreamDefaultController<Uint8Array>;
   #writing?: WriteCallback;
+  #source?: Readable;
+  #ending = false;
 
   constructor(private readonly response: BunResponseWrapper) {
     super();
     this.on('error', () => {});
+    this.on('pipe', (source: Readable) => { this.#source = source; });
+    this.on('unpipe', (source: Readable) => {
+      if (this.#source === source) this.#source = undefined;
+    });
   }
 
   get headersSent() { return this.response.headersSent; }
@@ -54,6 +61,37 @@ export class BunRawResponse extends Writable {
     else this.#writing = callback;
   }
 
+  override end(...args: unknown[]) {
+    const source = this.#source;
+    if (!this.#ending && (!source?.readableLength || this.writableEnded || this.destroyed)) {
+      return super.end(...(args as []));
+    }
+
+    // Every caller waiting on a deferred end needs its own completion notification.
+    if (typeof args.at(-1) === 'function') {
+      const callback = args.pop() as WriteCallback;
+      const cleanup = finished(this, { readable: false }, error => {
+        cleanup();
+        callback(error);
+      });
+    }
+    if (this.#ending || !source) return this;
+
+    this.#ending = true;
+    const drained = () => queueMicrotask(() => { if (!source.readableLength) settle(); });
+    const settle = () => {
+      if (!this.#ending) return;
+      this.#ending = false;
+      source.off('data', drained).off('close', settle).off('error', settle);
+      this.off('unpipe', unpiped).off('close', settle);
+      if (!this.writableEnded && !this.destroyed) super.end(...(args as []));
+    };
+    const unpiped = (detached: Readable) => { if (detached === source) settle(); };
+    source.on('data', drained).once('close', settle).once('error', settle);
+    this.on('unpipe', unpiped).once('close', settle);
+    return this;
+  }
+
   override _final(callback: WriteCallback) {
     if (!this.headersSent) this.response.commit();
     this.#controller?.close();
@@ -62,6 +100,13 @@ export class BunRawResponse extends Writable {
   }
 
   override _destroy(error: Error | null, callback: WriteCallback) {
+    if (!this.headersSent) {
+      for (const name of [
+        'content-length', 'content-disposition', 'content-type', 'content-encoding', 'content-range',
+        'etag', 'last-modified', 'expires', 'accept-ranges', 'transfer-encoding',
+      ]) this.response.removeHeader(name);
+      this.response.setHeader('cache-control', 'no-store').status(500).end();
+    }
     const failure = error ?? new Error('Response body closed');
     this.#controller?.error(failure);
     this.#controller = undefined;

@@ -11,5 +11,6 @@
     "types": ["bun"],
     "noEmit": true
   },
-  "include": ["src", "test", "bench"]
+  "include": ["src", "test", "bench"],
+  "exclude": ["test/compat"]
 }

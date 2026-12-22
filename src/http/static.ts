@@ -3,7 +3,7 @@ import { isAbsolute, relative, resolve, sep } from 'node:path';
 import { mountPath, requestPath } from './router.js';
 import type { Handler } from './router.js';
 
-function inside(root: string, path: string) {
+export function inside(root: string, path: string) {
   const rel = relative(root, path);
   return rel !== '..' && !rel.startsWith('..' + sep) && !isAbsolute(rel);
 }

@@ -1,0 +1,145 @@
+import { expect, test } from 'bun:test';
+import { pipeline } from 'node:stream/promises';
+import { Readable } from 'node:stream';
+import { BunResponseWrapper } from '../../src/http/response.js';
+
+async function drain(response: Response) {
+  return (await response.arrayBuffer()).byteLength;
+}
+
+const chunkSize = 96 * 1024;
+
+function piped(count: number) {
+  const res = new BunResponseWrapper('GET');
+  const raw = res.raw;
+  const source = new Readable({ read() {} });
+  const writing = Promise.withResolvers<void>();
+  if (count) source.once('data', () => writing.resolve());
+  for (let i = 0; i < count; i++) source.push(Buffer.alloc(chunkSize, 1));
+  source.pipe(raw);
+  return { res, raw, source, writing: writing.promise };
+}
+
+test('end under backpressure, then source unpiped, paused and destroyed: reader reaches EOF', async () => {
+  const { res, raw, source, writing } = piped(2);
+  await writing;
+  raw.end();
+  source.unpipe(raw);
+  source.pause();
+  source.destroy();
+  expect(await drain(await res.result())).toBe(chunkSize);
+  expect(raw.writableEnded).toBe(true);
+});
+
+test('end under backpressure, then source errors: reader reaches EOF', async () => {
+  const { res, raw, source, writing } = piped(2);
+  await writing;
+  raw.end();
+  source.destroy(new Error('boom'));
+  expect(await drain(await res.result())).toBe(chunkSize);
+});
+
+test('end under backpressure with a live source delivers everything', async () => {
+  const { res, raw, writing } = piped(20);
+  await writing;
+  raw.end();
+  expect(await drain(await res.result())).toBe(20 * chunkSize);
+});
+
+test('reader cancellation during a deferred end releases the source listeners', async () => {
+  const { res, raw, source, writing } = piped(4);
+  await writing;
+  const before = source.listenerCount('data');
+  raw.end();
+  const closed = new Promise<void>(resolve => raw.once('close', resolve));
+  await (await res.result()).body!.cancel();
+  await closed;
+  expect(raw.destroyed).toBe(true);
+  expect(source.listenerCount('data')).toBeLessThanOrEqual(before);
+  expect(source.listenerCount('close')).toBe(0);
+});
+
+test('end with an empty piped source is immediate', () => {
+  const { raw } = piped(0);
+  raw.write('x');
+  raw.end();
+  expect(raw.writableEnded).toBe(true);
+});
+
+test('source unpiped and paused before end(): end is immediate and the reader reaches EOF', async () => {
+  const { res, raw, source, writing } = piped(4);
+  await writing;
+  source.unpipe(raw);
+  source.pause();
+  raw.end();
+  expect(await drain(await res.result())).toBe(chunkSize);
+  expect(raw.writableEnded).toBe(true);
+});
+
+test('end() called twice while the source is still piped delivers everything', async () => {
+  const { res, raw, writing } = piped(4);
+  await writing;
+  raw.end();
+  raw.end();
+  expect(await drain(await res.result())).toBe(4 * chunkSize);
+});
+
+test('every end(callback) under backpressure is called once after finish', async () => {
+  const { res, raw, writing } = piped(4);
+  await writing;
+  const calls: unknown[] = [];
+  raw.end((error?: Error | null) => calls.push(error ?? 'ok'));
+  raw.end((error?: Error | null) => calls.push(error ?? 'ok'));
+  expect(await drain(await res.result())).toBe(4 * chunkSize);
+  await Bun.sleep(10);
+  expect(calls).toEqual(['ok', 'ok']);
+});
+
+test('reader cancel before the drain settles every end(callback) with an error', async () => {
+  const { res, raw, writing } = piped(4);
+  await writing;
+  const calls: unknown[] = [];
+  raw.end((error?: Error | null) => calls.push(error instanceof Error ? 'error' : 'ok'));
+  raw.end((error?: Error | null) => calls.push(error instanceof Error ? 'error' : 'ok'));
+  await (await res.result()).body!.cancel();
+  await Bun.sleep(20);
+  expect(calls).toEqual(['error', 'error']);
+});
+
+test('an early pipeline error settles the pending response without stale entity headers', async () => {
+  const res = new BunResponseWrapper('GET');
+  res.setHeader('content-length', 100).setHeader('content-type', 'text/plain').setHeader('content-disposition', 'attachment');
+  res.setHeader('cache-control', 'public,max-age=3600').setHeader('etag', '"old"');
+  res.setHeader('content-encoding', 'gzip').setHeader('content-range', 'bytes 0-99/100');
+  const pending = res.result();
+  const source = new Readable({ read() { this.destroy(new Error('read failed')); } });
+  await expect(pipeline(source, res.raw)).rejects.toThrow('read failed');
+  const response = await pending;
+  expect(response.status).toBe(500);
+  expect(response.headers.has('content-length')).toBe(false);
+  expect(response.headers.has('content-type')).toBe(false);
+  expect(response.headers.has('content-disposition')).toBe(false);
+  expect(response.headers.has('content-encoding')).toBe(false);
+  expect(response.headers.has('content-range')).toBe(false);
+  expect(response.headers.has('etag')).toBe(false);
+  expect(response.headers.get('cache-control')).toBe('no-store');
+  expect(await response.text()).toBe('');
+});
+
+for (const started of [false, true]) {
+  test(`aborting a request tears down its pipeline ${started ? 'after' : 'before'} headers`, async () => {
+    const controller = new AbortController();
+    const res = new BunResponseWrapper('GET', controller.signal);
+    const source = new Readable({ read() {} });
+    const writing = pipeline(source, res.raw);
+    if (started) {
+      source.push('started');
+      await res.result();
+    }
+    controller.abort();
+    await expect(writing).rejects.toThrow();
+    expect(source.destroyed).toBe(true);
+    expect(res.raw.destroyed).toBe(true);
+    expect((await res.result()).status).toBe(started ? 200 : 500);
+  });
+}

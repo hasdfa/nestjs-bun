@@ -1,5 +1,5 @@
 import { BadRequestException, HttpException, RequestMethod } from '@nestjs/common';
-import { LegacyRouteConverter } from '@nestjs/core/internal';
+import { LegacyRouteConverter } from '@nestjs/core/router/legacy-route-converter.js';
 import { match, parse, pathToRegexp } from 'path-to-regexp';
 import type { BunRequestWrapper } from './request.js';
 import type { BunResponseWrapper } from './response.js';
@@ -12,7 +12,7 @@ type Layer = {
   method?: string;
   order: number;
   fn: Handler;
-  matches?: (path: string) => Params | false | typeof paramTooLong;
+  matches?: (path: string, url: string) => Params | false | typeof paramTooLong;
 };
 
 const noParams = Object.freeze(Object.create(null)) as Params;
@@ -91,8 +91,11 @@ export class Router {
 
   matcher(path: string, exact: boolean, limitParams = false) {
     const matcher = match<Params>(path, { end: exact, trailing: false, sensitive: true });
-    return (candidate: string) => {
-      const result = matcher(candidate);
+    const optionalWildcard = path.includes('/{*');
+    return (candidate: string, url: string) => {
+      let result = matcher(candidate);
+      // Nest converts /a/* to /a/{*path}, where the slash before an empty wildcard is required.
+      if (!result && optionalWildcard && url[candidate.length] === '/') result = matcher(candidate + '/');
       if (!result) return false;
       if (limitParams) {
         // Nest platform-node limits named route parameters, while wildcards are unrestricted.
@@ -195,7 +198,7 @@ class Dispatch {
       const layer = candidates[this.index++];
       let params: Params | false | typeof paramTooLong;
       try {
-        params = layer.matches ? layer.matches(this.path) : noParams;
+        params = layer.matches ? layer.matches(this.path, this.req.originalUrl) : noParams;
       } catch (cause) {
         return this.fail(cause instanceof URIError ? new BadRequestException('Invalid path parameter') : cause);
       }

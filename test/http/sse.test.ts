@@ -1,10 +1,14 @@
 import { expect, test } from 'bun:test';
-import { Controller, Get, Module, Req, Sse, SseSignal, UseGuards } from '@nestjs/common';
+import * as common from '@nestjs/common';
+import { Controller, Get, Module, Req, Sse, UseGuards } from '@nestjs/common';
 import type { MessageEvent, Type } from '@nestjs/common';
 import { Observable, of, timer, map } from 'rxjs';
 import { BunAdapter, BunRequestWrapper, BunResponseWrapper } from '../../src/http/index.js';
 
 import { httpApps, listen } from '../helpers.js';
+import { features, nestAtLeast } from '../nest.js';
+
+const checksDisconnectBeforeSubscription = nestAtLeast('11.1.25');
 
 const { create } = httpApps();
 
@@ -28,7 +32,8 @@ async function open(port: number, path: string) {
   return { socket, received: () => received };
 }
 
-test('disconnect during async SSE setup before headers reaches SseSignal', async () => {
+test.if(features.sseSignal)('disconnect during async SSE setup before headers reaches SseSignal', async () => {
+  const { SseSignal } = common;
   const started = Promise.withResolvers<void>();
   const aborted = Promise.withResolvers<void>();
   let subscriptions = 0;
@@ -58,7 +63,7 @@ test('disconnect during async SSE setup before headers reaches SseSignal', async
   }
 });
 
-test('disconnect during a delayed guard never subscribes the cold SSE producer', async () => {
+async function disconnectDuringGuard() {
   const entered = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
   const handled = Promise.withResolvers<void>();
@@ -95,12 +100,34 @@ test('disconnect during a delayed guard never subscribes the cold SSE producer',
     release.resolve();
     await handled.promise;
     await Bun.sleep(20);
-    expect(subscriptions).toBe(0);
-    expect(teardowns).toBe(0);
+    return { subscriptions, teardowns };
   } finally {
     release.resolve();
     socket.terminate();
   }
+}
+
+test('disconnect during a delayed guard tears down any SSE subscription', async () => {
+  const { subscriptions, teardowns } = await disconnectDuringGuard();
+  expect(subscriptions).toBeLessThanOrEqual(1);
+  expect(teardowns).toBe(subscriptions);
+});
+
+test.if(checksDisconnectBeforeSubscription)('disconnect during a delayed guard never subscribes the cold SSE producer', async () => {
+  expect(await disconnectDuringGuard()).toEqual({ subscriptions: 0, teardowns: 0 });
+});
+
+test('finite SSE sends both events and closes the response', async () => {
+  @Controller()
+  class Finite {
+    @Sse('events')
+    events() { return of({ data: 'first' }, { data: 'second' }); }
+  }
+  const { call } = await listener(Finite);
+  const response = await call('/events');
+  expect(response.status).toBe(200);
+  expect((await response.text()).split('\n').filter(line => line.startsWith('data: ')))
+    .toEqual(['data: first', 'data: second']);
 });
 
 test('disconnect after subscription tears the producer down once', async () => {
@@ -214,7 +241,7 @@ test('Web stream cancellation settles a raw Writable blocked on backpressure', a
   await closed.promise;
 });
 
-test('long SSE setup disables the per-request idle timeout, while an ordinary Observable times out', async () => {
+test.if(checksDisconnectBeforeSubscription)('long SSE setup disables the per-request idle timeout, while an ordinary Observable times out', async () => {
   // Bun rounds a one-second HTTP idle timeout up to its four-second tick.
   const setupTime = 5200;
   @Controller()

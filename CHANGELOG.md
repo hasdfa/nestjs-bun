@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.3.0
+
+- Settle early raw response failures, propagate request cancellation and match empty trailing wildcards in routes, middleware and prefix exclusions.
+- Bound native WebSocket work per client, disconnect overloaded clients, drain sockets during graceful shutdown and reject Socket.IO timer overflow.
+- Restore Redis subscriptions across reconnects, limit pending RPCs, time out idle requests and tear down streaming replies on shutdown.
+- Reject duplicate Redis connections and drain active cron, notification and Redis module handlers before closing connections.
+- Test Bun 1.5.0 and the scoped GitHub Packages tarball in CI.
+
+## 0.2.0
+
+- Support NestJS 11.0.1 and later in the 11.x series, including early Nest 11 SSE and Redis transport behavior.
+- Load the ESM package from CommonJS apps running on Bun, with TypeScript declarations for all subpaths.
+- Allow imports on Node.js and throw a clear runtime error on the first Bun-backed operation.
+- Support `@Render()`, `setViewEngine()`, `setBaseViewsDir()`, and `setLocal()` with Express-style template engines.
+- Add Nest file upload interceptors with streaming disk storage, memory storage, multipart limits, and cleanup.
+- Add Redis glob subscriptions and wildcard request and event patterns to the Bun Redis server.
+- Add one-shot Sentinel master discovery for the Redis module and transport.
+- Native `BunWsAdapter` acknowledges requests with a string or finite numeric `id`. Existing clients sending such an `id` now receive `{id,data}` for non-event return values.
+- Native WebSocket exception frames now reach clients on Nest 11, and an `exception` emitted on the client by a custom filter is sent as a frame on both majors.
+- Skip the body parser for GET and HEAD requests arriving through `Bun.serve`.
+- Stock Nest WebSocket adapters now fail at startup when they try to attach to the shared Bun HTTP listener.
+- Experimental `nestjs-bun/socket.io` adapter for Socket.IO gateways over WebSocket on the shared Bun HTTP port. Requires the optional Socket.IO peers and exactly `@socket.io/bun-engine@0.1.2`.
+
 ## 0.1.0
 
 - Bun.serve HTTP adapter with ordered routing, middleware, versioning, streaming, SSE, TLS, static assets, and socketless testing.

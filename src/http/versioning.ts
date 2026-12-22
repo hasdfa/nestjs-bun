@@ -1,6 +1,6 @@
 import { VERSION_NEUTRAL, VersioningType } from '@nestjs/common';
 import type { VersioningOptions } from '@nestjs/common';
-import type { VersionValue } from '@nestjs/common/internal';
+import type { VersionValue } from '@nestjs/common/interfaces/version-options.interface.js';
 import type { Handler } from './router.js';
 
 // Accept header parsing ported from Nest platform-node (MIT).

@@ -1,13 +1,19 @@
 import { Inject, Module } from '@nestjs/common';
-import type { DynamicModule, FactoryProvider, ModuleMetadata, OnApplicationShutdown } from '@nestjs/common';
+import type { BeforeApplicationShutdown, DynamicModule, FactoryProvider, ModuleMetadata, OnApplicationShutdown } from '@nestjs/common';
 import type { RedisOptions } from 'bun';
+import { requireBun } from '../internal/runtime.js';
 import { RedisPubSub } from './pub-sub.js';
+import { resolveSentinel } from './sentinel.js';
+import type { BunRedisSentinelOptions } from './sentinel.js';
 
 export { RedisPubSub };
+export type { BunRedisSentinelOptions };
 
 export interface BunRedisConnectionOptions {
   url?: string;
   options?: RedisOptions;
+  /** Resolve the master once at connect. The required url supplies the data-node connection settings. */
+  sentinel?: BunRedisSentinelOptions;
 }
 
 export interface BunRedisOptions extends BunRedisConnectionOptions {
@@ -32,13 +38,18 @@ function pubSubToken(name?: string) {
 export const InjectRedis = (name?: string) => Inject(redisToken(name));
 export const InjectRedisPubSub = (name?: string) => Inject(pubSubToken(name));
 
-class RedisConnection implements OnApplicationShutdown {
+class RedisConnection implements BeforeApplicationShutdown, OnApplicationShutdown {
   readonly client: Bun.RedisClient;
   readonly pubSub: RedisPubSub;
 
   constructor({ url, options }: BunRedisConnectionOptions) {
+    requireBun('BunRedisModule');
     this.client = new Bun.RedisClient(url, options);
-    this.pubSub = new RedisPubSub(this.client);
+    this.pubSub = new RedisPubSub(this.client, { url, options });
+  }
+
+  beforeApplicationShutdown() {
+    return this.pubSub.drain();
   }
 
   async onApplicationShutdown() {
@@ -49,6 +60,18 @@ class RedisConnection implements OnApplicationShutdown {
     }
   }
 }
+
+class RedisRegistry {
+  private readonly names = new Set<string | undefined>();
+
+  reserve(name?: string) {
+    if (this.names.has(name)) throw new Error(`Duplicate Bun Redis connection "${name ?? 'default'}"`);
+    this.names.add(name);
+  }
+}
+
+@Module({ providers: [RedisRegistry], exports: [RedisRegistry] })
+class RedisRegistryModule {}
 
 @Module({})
 export class BunRedisModule {
@@ -68,10 +91,17 @@ export class BunRedisModule {
     return {
       module: BunRedisModule,
       global: true,
-      imports,
+      imports: [RedisRegistryModule, ...imports ?? []],
       providers: [
         { provide: config, inject, useFactory },
-        { provide: RedisConnection, inject: [config], useFactory: (options: BunRedisConnectionOptions) => new RedisConnection(options) },
+        {
+          provide: RedisConnection,
+          inject: [RedisRegistry, config],
+          useFactory: async (registry: RedisRegistry, options: BunRedisConnectionOptions) => {
+            registry.reserve(name);
+            return new RedisConnection(options.sentinel ? await resolveSentinel(options) : options);
+          },
+        },
         { provide: redis, inject: [RedisConnection], useFactory: (connection: RedisConnection) => connection.client },
         { provide: pubSub, inject: [RedisConnection], useFactory: (connection: RedisConnection) => connection.pubSub },
       ],

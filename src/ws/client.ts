@@ -7,13 +7,25 @@ export class BunWsClient extends EventEmitter {
   constructor(
     private readonly socket: Bun.ServerWebSocket<BunUpgrade>,
     private readonly topicPrefix: string,
-  ) { super(); }
+  ) {
+    super();
+    // Nest 11's default WebSocket exception filter emits on the client.
+    this.on('exception', (data: unknown) => this.send(JSON.stringify({ event: 'exception', data })));
+  }
 
   override on(event: string | symbol, listener: Function): this {
     return super.on(event, listener as (...args: unknown[]) => void);
   }
 
-  send(payload: WsPayload) { return this.socket.send(payload); }
+  send(payload: WsPayload) {
+    const status = this.socket.send(payload);
+    if (status === 0 && this.readyState === 1) {
+      // Bun also returns zero for a successfully sent empty frame.
+      const length = typeof payload === 'string' ? payload.length : 'size' in payload ? payload.size : payload.byteLength;
+      if (length) this.close(1013, 'Send buffer full');
+    }
+    return status;
+  }
   close(code?: number, reason?: string) { this.socket.close(code, reason); }
   terminate() { this.socket.terminate(); }
   get readyState() { return this.socket.readyState; }

@@ -1,14 +1,28 @@
 name: CI
 
-on: [push, pull_request]
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish a matching stable release tag to GitHub Packages as latest
+        type: boolean
+        default: false
+  schedule:
+    - cron: '27 7 * * 1'
+
+permissions:
+  contents: read
 
 jobs:
   test:
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        bun: ['1.4.3', '1.4.5']
+        bun: ['1.4.3', '1.4.5', '1.5.0']
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
@@ -49,3 +63,127 @@ jobs:
           source .tmp/.service-env
           set +a
           OHA=.tmp/bin/oha bun bench/run.ts --quick
+
+  nest-compat:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - nest: '11.0.1'
+            bun: '1.4.3'
+          - nest: '11.2.15'
+            bun: '1.5.0'
+          - nest: '12.7.6'
+            bun: '1.5.0'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: ${{ matrix.bun }}
+      - name: Test with Postgres and Redis
+        run: |
+          ./scripts/services.sh up
+          trap './scripts/services.sh down' EXIT
+          set -a
+          source .tmp/.service-env
+          set +a
+          ./scripts/nest-compat.sh ${{ matrix.nest }}
+
+  nest-contract:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - bun: '1.4.5'
+            versions: '11.1.1 11.1.4 11.1.10 11.1.20 11.1.25 11.1.26 11.2.8 11.2.10'
+          - bun: '1.4.3'
+            versions: '11.1.20 11.1.25'
+          - bun: '1.5.0'
+            versions: '12.7.0 12.7.4'
+    services:
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379/tcp
+        options: --health-cmd "redis-cli ping" --health-interval 2s --health-timeout 2s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: ${{ matrix.bun }}
+      - run: ./scripts/nest-contract.sh ${{ matrix.versions }}
+        env:
+          PLATFORM_BUN_TEST_REDIS: redis://127.0.0.1:${{ job.services.redis.ports['6379'] }}
+
+  pack-smoke:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        bun: ['1.4.3', '1.4.5', '1.5.0']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: ${{ matrix.bun }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: bun install --frozen-lockfile
+      - run: ./scripts/pack-smoke.sh
+        env:
+          GITHUB_PACKAGE_DIR: ${{ matrix.bun == '1.5.0' && '.tmp/github-package' || '' }}
+      - uses: actions/upload-artifact@v4
+        if: matrix.bun == '1.5.0' && github.event_name == 'workflow_dispatch' && inputs.publish && startsWith(github.ref, 'refs/tags/v')
+        with:
+          name: github-package
+          path: .tmp/github-package/package.tgz
+          if-no-files-found: error
+
+  publish:
+    if: github.event_name == 'workflow_dispatch' && inputs.publish && startsWith(github.ref, 'refs/tags/v')
+    needs: [test, nest-compat, nest-contract, pack-smoke]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.5.0'
+      - uses: actions/download-artifact@v4
+        with:
+          name: github-package
+      - name: Publish verified tag to GitHub Packages
+        env:
+          GH_PKG_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          tar -xOf package.tgz package/package.json > package.json
+          bun -e '
+            const pkg = require("./package.json");
+            if (!/^\d+\.\d+\.\d+$/.test(pkg.version) || pkg.name !== "@hasdfa/nestjs-bun" || "v" + pkg.version !== process.env.GITHUB_REF_NAME) {
+              throw new Error("Tag and package must match");
+            }
+          '
+          echo '//npm.pkg.github.com/:_authToken=${GH_PKG_TOKEN}' > .npmrc
+          bun publish package.tgz --registry=https://npm.pkg.github.com
+
+  nest-boundaries:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.4.5'
+      - uses: actions/cache@v4
+        with:
+          path: .tmp/nest-boundaries
+          key: nest-boundaries-v1-${{ github.run_id }}
+          restore-keys: nest-boundaries-v1-
+      - run: ./scripts/nest-boundaries.sh

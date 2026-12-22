@@ -1,18 +1,23 @@
 import { AbstractHttpAdapter } from '@nestjs/core';
-import { RequestMethod, StreamableFile } from '@nestjs/common';
+import { InternalServerErrorException, RequestMethod, StreamableFile } from '@nestjs/common';
 import type { NestApplicationOptions, VersioningOptions } from '@nestjs/common';
-import type { CorsOptions, CorsOptionsDelegate, RouteInfo, VersionValue } from '@nestjs/common/internal';
+import type { CorsOptions, CorsOptionsDelegate } from '@nestjs/common/interfaces/external/cors-options.interface.js';
+import type { RouteInfo } from '@nestjs/common/interfaces/middleware/middleware-configuration.interface.js';
+import type { VersionValue } from '@nestjs/common/interfaces/version-options.interface.js';
+import { requireBun } from '../internal/runtime.js';
 import { BodyParser } from './body-parser.js';
 import type { ParserOptions, ParserType } from './body-parser.js';
 import { BunRequestWrapper } from './request.js';
 import { BunResponseWrapper } from './response.js';
 import { Router, isMounted, mountPath, normalizePath, paramTooLong, requestPath } from './router.js';
 import type { Handler } from './router.js';
-import { BunHttpServer, hasUpgrades } from './server-shim.js';
+import { BunHttpServer, hasUpgrades, intercept } from './server-shim.js';
 import type { BunServeOptions } from './server-shim.js';
 import { cors } from './cors.js';
 import { staticAssets } from './static.js';
 import { versionFilter } from './versioning.js';
+import { Views } from './views.js';
+import type { BunViewOptions } from './views.js';
 import type { BunUpgrade } from './upgrade.js';
 
 export interface BunAdapterOptions {
@@ -26,8 +31,10 @@ export class BunAdapter extends AbstractHttpAdapter<BunHttpServer, BunRequestWra
   private parserRegistered = false;
   private closing = false;
   private return503OnClosing = false;
+  private readonly views = new Views();
 
   constructor(private readonly config: BunAdapterOptions = {}) {
+    requireBun('BunAdapter');
     const router = new Router(config.maxParamLength);
     super(router);
     this.router = router;
@@ -41,7 +48,10 @@ export class BunAdapter extends AbstractHttpAdapter<BunHttpServer, BunRequestWra
   }
 
   private readonly fetch = (request: Request, server: Bun.Server<BunUpgrade>): Response | Promise<Response> | undefined => {
-    if (this.httpServer[hasUpgrades] && !(this.closing && this.return503OnClosing) && this.httpServer.upgrade(request, server)) return;
+    if (this.httpServer[hasUpgrades] && !(this.closing && this.return503OnClosing)) {
+      const intercepted = this.httpServer[intercept](request, server);
+      if (intercepted !== false) return intercepted === true ? undefined : intercepted;
+    }
     return this.dispatch(request, server);
   };
 
@@ -79,8 +89,29 @@ export class BunAdapter extends AbstractHttpAdapter<BunHttpServer, BunRequestWra
   status(res: BunResponseWrapper, code: number) { return res.status(code); }
   end(res: BunResponseWrapper, body?: string) { return res.end(body); }
   redirect(res: BunResponseWrapper, code: number, url: string) { return res.redirect(code, url); }
-  render() { throw new Error('View rendering is not supported by BunAdapter'); }
-  setViewEngine() { throw new Error('View engines are not supported by BunAdapter'); }
+  async render(res: BunResponseWrapper, view: string, options: unknown) {
+    if (!this.views.configured) {
+      throw new InternalServerErrorException('No view engine is configured; call app.setViewEngine() to use @Render().');
+    }
+    const html = await this.views.render(view, options !== null && typeof options === 'object' ? options : {});
+    if (res.getHeader('content-type') === undefined) res.setHeader('content-type', 'text/html; charset=utf-8');
+    return res.end(html);
+  }
+
+  setViewEngine(engine: string | BunViewOptions) {
+    this.views.setEngine(engine);
+    return this;
+  }
+
+  setBaseViewsDir(path: string | string[]) {
+    this.views.setRoots(path);
+    return this;
+  }
+
+  setLocal(key: string, value: unknown) {
+    this.views.setLocal(key, value);
+    return this;
+  }
 
   useStaticAssets(directory: string, options?: { prefix?: string }) {
     const prefix = options?.prefix ?? '/';
@@ -117,12 +148,17 @@ export class BunAdapter extends AbstractHttpAdapter<BunHttpServer, BunRequestWra
 
   // Nest platform-node mounts its not-found handler on the prefix and excluded paths.
   setNotFoundHandler(handler: Function, prefix?: string, excludedRoutes?: RouteInfo[]) {
+    // Nest 11 passes no exclusions and mounts its not-found handler globally.
+    if (excludedRoutes === undefined) {
+      this.router.notFound = (req, res, next) => handler(req, res, next);
+      return;
+    }
     const mount = mountPath(prefix);
-    const exclusions = (excludedRoutes ?? []).map(route => this.router.matcher(normalizePath(mountPath(route.path)), true));
+    const exclusions = excludedRoutes.map(route => this.router.matcher(normalizePath(mountPath(route.path)), true));
     this.router.notFound = (req, res, next) => {
       const path = requestPath(req.originalUrl);
       if (isMounted(path, mount) || exclusions.some(matches => {
-        const result = matches(path);
+        const result = matches(path, req.originalUrl);
         return result !== false && result !== paramTooLong;
       })) return handler(req, res, next);
       return res.status(404).end();

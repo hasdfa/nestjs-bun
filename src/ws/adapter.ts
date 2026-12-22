@@ -1,8 +1,9 @@
 import { Logger } from '@nestjs/common';
 import type { INestApplication, WsMessageHandler } from '@nestjs/common';
 import { AbstractWsAdapter } from '@nestjs/websockets';
-import { EMPTY, catchError, defer, filter, fromEvent, mergeMap, takeUntil } from 'rxjs';
+import { EMPTY, Subject, catchError, defer, finalize, fromEvent, mergeMap, queueScheduler, subscribeOn, takeUntil, tap } from 'rxjs';
 import type { Observable } from 'rxjs';
+import { requireBun } from '../internal/runtime.js';
 import { BunAdapter } from '../http/bun-adapter.js';
 import { originalUrl } from '../http/request.js';
 import { mountPath, requestPath } from '../http/router.js';
@@ -10,7 +11,7 @@ import type { BunHttpServer } from '../http/server-shim.js';
 import { tryUpgrade, websocketHandler } from '../http/upgrade.js';
 import type { BunUpgrade, BunWsOptions } from '../http/upgrade.js';
 import type { BunWsClient } from './client.js';
-import { BunWsServer } from './server.js';
+import { BunWsServer, ackKey } from './server.js';
 import type { WsMessage } from './server.js';
 
 type GatewayOptions = { path?: string; perMessageDeflate?: false };
@@ -21,9 +22,22 @@ export class BunWsAdapter extends AbstractWsAdapter<BunWsServer, BunWsClient, Ga
   private readonly shared = new Map<string, BunWsServer>();
   private readonly owned = new Map<number, Owner>();
   private readonly logger = new Logger(BunWsAdapter.name);
+  private readonly queues = new WeakMap<BunWsClient, (job: Observable<unknown>) => void>();
+  private readonly concurrency: number;
+  private readonly capacity: number;
 
   constructor(app?: INestApplication, private readonly options?: BunWsOptions) {
     super(app);
+    requireBun('BunWsAdapter');
+    this.concurrency = options?.maxConcurrentMessages ?? 32;
+    const queued = options?.maxQueuedMessages ?? 64;
+    if (!Number.isSafeInteger(this.concurrency) || this.concurrency < 1) {
+      throw new RangeError('maxConcurrentMessages must be a positive safe integer');
+    }
+    if (!Number.isSafeInteger(queued) || queued < 0) {
+      throw new RangeError('maxQueuedMessages must be a non-negative safe integer');
+    }
+    this.capacity = this.concurrency + queued;
     const adapter: unknown = app?.getHttpAdapter();
     if (adapter instanceof BunAdapter) {
       this.http = adapter.getHttpServer();
@@ -85,31 +99,59 @@ export class BunWsAdapter extends AbstractWsAdapter<BunWsServer, BunWsClient, Ga
   }
 
   override async close(server: BunWsServer) {
-    await server.close();
+    await server.close(undefined, this.forceCloseConnections);
+  }
+
+  private messageQueue(client: BunWsClient) {
+    const existing = this.queues.get(client);
+    if (existing) return existing;
+    const jobs = new Subject<Observable<unknown>>();
+    let pending = 0;
+    const subscription = jobs.pipe(
+      // Trampoline synchronous completions so a large backlog cannot exhaust the call stack.
+      mergeMap(job => job.pipe(subscribeOn(queueScheduler), finalize(() => { pending--; })), this.concurrency),
+      takeUntil(fromEvent(client, 'disconnect')),
+    ).subscribe();
+    const enqueue = (job: Observable<unknown>) => {
+      if (subscription.closed || client.readyState !== 1) return;
+      if (pending >= this.capacity) {
+        subscription.unsubscribe();
+        client.close(1013, 'Message queue full');
+        return;
+      }
+      pending++;
+      jobs.next(job);
+    };
+    this.queues.set(client, enqueue);
+    return enqueue;
   }
 
   bindMessageHandlers(client: BunWsClient, handlers: WsMessageHandler[], transform: (result: unknown) => Observable<unknown>) {
-    const callbacks = new Map(handlers.map(({ message, callback }) => [message, callback]));
-    const disconnected = fromEvent(client, 'disconnect');
-    // Nest platform-ws passes data and event to the callback and sends each emission verbatim.
-    fromEvent<WsMessage>(client, 'message').pipe(
-      mergeMap(({ data, event }) => {
-        const callback = callbacks.get(event);
-        if (!callback) return EMPTY;
-        return defer(() => transform(callback(data, event))).pipe(catchError(error => {
-          this.logger.error(error);
-          return EMPTY;
-        }));
-      }),
-      filter(value => value != null),
-      takeUntil(disconnected),
-    ).subscribe(value => {
-      try {
-        const payload = JSON.stringify(value);
-        if (payload !== undefined && client.readyState === 1) client.send(payload);
-      } catch (error) {
-        this.logger.error(error);
-      }
-    });
+    const callbacks = new Map(handlers.map(handler => [handler.message, handler]));
+    const enqueue = this.messageQueue(client);
+    fromEvent<WsMessage>(client, 'message').pipe(takeUntil(fromEvent(client, 'disconnect')))
+      .subscribe(({ data, event, [ackKey]: ack }) => {
+        const handler = callbacks.get(event);
+        if (!handler) return;
+        enqueue(defer(() => transform(handler.callback(data, event, ack))).pipe(
+          tap(value => {
+            if (value == null) return;
+            if (ack && !(typeof value === 'object' && 'event' in value)) {
+              if ('isAckHandledManually' in handler && handler.isAckHandledManually) return;
+              return ack(value);
+            }
+            try {
+              const payload = JSON.stringify(value);
+              if (payload !== undefined && client.readyState === 1) client.send(payload);
+            } catch (error) {
+              this.logger.error(error);
+            }
+          }),
+          catchError(error => {
+            this.logger.error(error);
+            return EMPTY;
+          }),
+        ));
+      });
   }
 }

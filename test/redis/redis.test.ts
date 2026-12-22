@@ -61,3 +61,144 @@ test('named and asynchronous Redis injection, pub/sub handler errors, and shutdo
   expect(other.connected).toBe(false);
   await expect(otherPubSub.connect()).rejects.toThrow('closed');
 });
+
+test('pattern listeners receive the concrete channel and share one subscription', async () => {
+  const url = redisUrl();
+  const client = new Bun.RedisClient(url);
+  const pubSub = new RedisPubSub(client, { url });
+  const errors = spyOn(Logger.prototype, 'error').mockImplementation(() => {});
+  const received: string[][] = [];
+  const secondOnly = Promise.withResolvers<string>();
+  const both = Promise.withResolvers<void>();
+  try {
+    const first = await pubSub.psubscribe('ps.*', (message, channel, pattern) => {
+      received.push([message, channel, pattern]);
+      if (message === 'throw') throw new Error('expected pattern handler failure');
+    });
+    const second = await pubSub.psubscribe('ps.*', message => {
+      if (message === 'hello') both.resolve();
+      if (message === 'again') secondOnly.resolve(message);
+    });
+    expect(await client.send('PUBSUB', ['NUMPAT'])).toBe(1);
+    expect(await pubSub.publish('other.a', 'ignored')).toBe(0);
+    expect(await pubSub.publish('ps.a', 'throw')).toBe(1);
+    expect(await pubSub.publish('ps.a', 'hello')).toBe(1);
+    await both.promise;
+    expect(received).toEqual([['throw', 'ps.a', 'ps.*'], ['hello', 'ps.a', 'ps.*']]);
+    expect(errors).toHaveBeenCalledTimes(1);
+
+    await first();
+    expect(await pubSub.publish('ps.a', 'again')).toBe(1);
+    expect(await secondOnly.promise).toBe('again');
+    expect(received).toHaveLength(2);
+    await second();
+    expect(await client.send('PUBSUB', ['NUMPAT'])).toBe(0);
+  } finally {
+    errors.mockRestore();
+    await pubSub.close();
+    client.close();
+  }
+});
+
+test('pattern subscriptions resubscribe after a reconnect', async () => {
+  const url = redisUrl();
+  const client = new Bun.RedisClient(url);
+  const pubSub = new RedisPubSub(client, { url });
+  const received = Promise.withResolvers<string>();
+  try {
+    await pubSub.psubscribe('reconnect.*', received.resolve);
+    const subscriber = await pubSub.connectPatterns();
+    const reconnected = Promise.withResolvers<void>();
+    subscriber.onconnect = reconnected.resolve;
+    expect(await client.send('CLIENT', ['KILL', 'TYPE', 'pubsub'])).toBe(1);
+    await reconnected.promise;
+    expect(await client.send('PUBSUB', ['NUMPAT'])).toBe(1);
+    await pubSub.publish('reconnect.a', 'back');
+    expect(await received.promise).toBe('back');
+  } finally {
+    await pubSub.close();
+    client.close();
+  }
+});
+
+test('pattern subscription reports Redis authentication errors and permits retry', async () => {
+  const url = new URL(redisUrl());
+  url.password = 'wrong-password';
+  const client = new Bun.RedisClient(redisUrl());
+  const connection = { url: url.href };
+  const pubSub = new RedisPubSub(client, connection);
+  try {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const error: unknown = await pubSub.psubscribe('auth.*', () => {}).catch((error: unknown) => error);
+      expect(error).toBeInstanceOf(Error);
+      expect((error as Error).message).toContain('WRONGPASS');
+    }
+  } finally {
+    await pubSub.close();
+    client.close();
+  }
+});
+
+test('close rejects a pending pattern subscription and closes its socket', async () => {
+  const opened = Promise.withResolvers<void>();
+  const closed = Promise.withResolvers<void>();
+  const received = Promise.withResolvers<void>();
+  const server = Bun.listen({
+    hostname: '127.0.0.1', port: 0,
+    socket: { open: () => opened.resolve(), data: () => received.resolve(), close: () => closed.resolve() },
+  });
+  const client = new Bun.RedisClient(redisUrl());
+  const pubSub = new RedisPubSub(client, { url: 'redis://127.0.0.1:' + server.port });
+  try {
+    const pending = pubSub.psubscribe('pending.*', () => {}).catch((error: unknown) => error);
+    await Promise.all([opened.promise, received.promise]);
+    await pubSub.close();
+    expect(await pending).toBeInstanceOf(Error);
+    expect((await pending as Error).message).toContain('closed');
+    await closed.promise;
+  } finally {
+    await pubSub.close();
+    server.stop(true);
+    client.close();
+  }
+});
+
+test('manually built RedisPubSub requires a resolved endpoint only for patterns', async () => {
+  const client = new Bun.RedisClient(redisUrl());
+  const exact = new RedisPubSub(client);
+  const unresolved = new RedisPubSub(client, { url: 'redis://template', sentinel: { name: 'primary', sentinels: [] } });
+  const connect = spyOn(Bun, 'connect');
+  try {
+    await expect(exact.psubscribe('manual.*', () => {})).rejects.toThrow('needs the connection options');
+    await expect(unresolved.psubscribe('manual.*', () => {})).rejects.toThrow('needs a resolved endpoint');
+    expect(connect).not.toHaveBeenCalled();
+
+    const received = Promise.withResolvers<string>();
+    const unsubscribe = await exact.subscribe('manual.exact', received.resolve);
+    await exact.publish('manual.exact', 'hello');
+    expect(await received.promise).toBe('hello');
+    await unsubscribe();
+  } finally {
+    connect.mockRestore();
+    await exact.close();
+    await unresolved.close();
+    client.close();
+  }
+});
+
+test('pattern default endpoint matches Bun precedence and preserves the startup database', async () => {
+  const startup = new URL(redisUrl());
+  expect(startup.port).not.toBe('6379');
+  startup.pathname = '/1';
+  const changed = new URL('/2', startup);
+  const { REDIS_URL: _redis, VALKEY_URL: _valkey, ...env } = process.env;
+  for (const [valkey, rewrite] of [[undefined, false], ['redis://127.0.0.1:1', false], [undefined, true]] as const) {
+    const child = Bun.spawn([process.execPath, 'run', import.meta.dir + '/default-endpoint.ts'], {
+      env: { ...env, REDIS_URL: startup.href, VALKEY_URL: valkey, REDIS_TEST_REWRITE: rewrite ? changed.href : undefined },
+      stderr: 'pipe',
+      stdout: 'pipe',
+    });
+    const [exit, stdout, stderr] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
+    expect({ exit, stdout, stderr }).toEqual({ exit: 0, stdout: 'pattern:hello\n', stderr: '' });
+  }
+});

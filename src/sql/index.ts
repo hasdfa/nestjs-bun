@@ -1,6 +1,8 @@
+import { HandlerDrain } from '../internal/handler-drain.js';
 import { Inject, Injectable, Logger, Module, SetMetadata } from '@nestjs/common';
-import type { DynamicModule, FactoryProvider, ModuleMetadata, OnApplicationBootstrap, OnApplicationShutdown } from '@nestjs/common';
+import type { BeforeApplicationShutdown, DynamicModule, FactoryProvider, ModuleMetadata, OnApplicationBootstrap, OnApplicationShutdown } from '@nestjs/common';
 import { DiscoveryModule, DiscoveryService, MetadataScanner } from '@nestjs/core';
+import { requireBun } from '../internal/runtime.js';
 import { decoratedMethods } from '../internal/decorated-methods.js';
 
 export type BunSqlOptions = Bun.SQL.Options & { name?: string };
@@ -24,7 +26,8 @@ export const OnPgNotify = (channel: string, options?: { connection?: string }) =
   SetMetadata(notifyMetadata, { channel, connection: options?.connection } satisfies PgNotifyMetadata);
 
 @Injectable()
-class SqlRegistry implements OnApplicationBootstrap, OnApplicationShutdown {
+class SqlRegistry implements OnApplicationBootstrap, BeforeApplicationShutdown, OnApplicationShutdown {
+  private readonly handlers = new HandlerDrain();
   private readonly connections = new Map<string | undefined, Bun.SQL>();
   private readonly subscriptions: Bun.SQL.ListenSubscription[] = [];
   private readonly logger = new Logger(BunSqlModule.name);
@@ -32,6 +35,7 @@ class SqlRegistry implements OnApplicationBootstrap, OnApplicationShutdown {
   constructor(private readonly discovery: DiscoveryService, private readonly scanner: MetadataScanner) {}
 
   add(name: string | undefined, options: Bun.SQL.Options) {
+    requireBun('BunSqlModule');
     if (name === '' || this.connections.has(name)) throw new Error(`Invalid or duplicate Bun SQL connection "${name ?? 'default'}"`);
     const sql = new Bun.SQL(options);
     this.connections.set(name, sql);
@@ -46,7 +50,7 @@ class SqlRegistry implements OnApplicationBootstrap, OnApplicationShutdown {
           throw new Error(`@OnPgNotify on ${name} requires PostgreSQL connection "${metadata.connection ?? 'default'}"`);
         }
         this.subscriptions.push(await sql.listen(metadata.channel, payload => {
-          void Promise.resolve().then(() => invoke(payload)).catch(error => this.logger.error(error));
+          void this.handlers.run(() => invoke(payload), error => this.logger.error(error));
         }));
       }
     } catch (error) {
@@ -59,7 +63,12 @@ class SqlRegistry implements OnApplicationBootstrap, OnApplicationShutdown {
     }
   }
 
+  beforeApplicationShutdown() {
+    return this.handlers.drain(this.logger);
+  }
+
   async onApplicationShutdown() {
+    await this.beforeApplicationShutdown();
     const subscriptions = this.subscriptions.splice(0);
     const connections = [...this.connections.values()];
     this.connections.clear();

@@ -1,4 +1,4 @@
-import type { CorsOptions, CorsOptionsDelegate } from '@nestjs/common/internal';
+import type { CorsOptions, CorsOptionsDelegate } from '@nestjs/common/interfaces/external/cors-options.interface.js';
 import type { BunRequestWrapper } from './request.js';
 import type { BunResponseWrapper } from './response.js';
 import type { Handler } from './router.js';

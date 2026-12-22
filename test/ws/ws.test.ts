@@ -1,15 +1,19 @@
-import { expect, test } from 'bun:test';
+import { expect, spyOn, test } from 'bun:test';
 import { once } from 'node:events';
-import { Controller, Get, Module } from '@nestjs/common';
-import type { NestApplicationOptions, Type } from '@nestjs/common';
+import { Controller, Get, Logger, Module, UseInterceptors } from '@nestjs/common';
+import type { CallHandler, ExecutionContext, NestApplicationOptions, Type } from '@nestjs/common';
 import {
   ConnectedSocket, MessageBody, SubscribeMessage, WebSocketGateway, WebSocketServer,
+  WsException,
 } from '@nestjs/websockets';
-import { EMPTY, of } from 'rxjs';
+import * as websockets from '@nestjs/websockets';
+import { EMPTY, Subject, isObservable, of } from 'rxjs';
 import { BunAdapter } from '../../src/http/index.js';
+import type { BunUpgrade } from '../../src/http/upgrade.js';
 import { BunWsAdapter, BunWsClient, BunWsServer } from '../../src/ws/index.js';
 import type { BunWsOptions } from '../../src/ws/index.js';
 import { httpApps } from '../helpers.js';
+import { nestMajor } from '../nest.js';
 
 const { apps, create } = httpApps();
 
@@ -37,7 +41,7 @@ async function connect(url: string) {
   const closed = new Promise<CloseEvent>(resolve => socket.addEventListener('close', resolve, { once: true }));
   return {
     socket, frames, closed,
-    send(event: string, data?: unknown) { socket.send(JSON.stringify({ event, data })); },
+    send(event: string, data?: unknown, id?: unknown) { socket.send(JSON.stringify({ event, data, id })); },
   };
 }
 
@@ -146,6 +150,295 @@ test('unsupported gateway options are rejected at bootstrap', async () => {
   await expect(namespaceApp.init()).rejects.toThrow('gateway option "namespace"');
 });
 
+const Ack = websockets.Ack;
+const ackParameter = Ack ?? (() => () => {});
+
+@WebSocketGateway({ path: '/events' })
+class AckGateway {
+  readonly pending = Promise.withResolvers<((data?: unknown) => void) | undefined>();
+
+  @SubscribeMessage('echo')
+  echo(@MessageBody() data: unknown) { return data; }
+
+  @SubscribeMessage('slowEcho')
+  async slowEcho() {
+    await Bun.sleep(30);
+    return 'original';
+  }
+
+  @SubscribeMessage('manual')
+  manual(@MessageBody() data: unknown, @ackParameter() ack?: (data?: unknown) => void) {
+    if (ack) {
+      void Bun.sleep(15).then(() => {
+        ack(data);
+        ack('duplicate');
+      });
+    }
+    return { hasAck: ack !== undefined };
+  }
+
+  @SubscribeMessage('hold')
+  hold(@ackParameter() ack?: (data?: unknown) => void) {
+    this.pending.resolve(ack);
+  }
+
+  @SubscribeMessage('failure')
+  failure() { throw new WsException('failed'); }
+
+  @SubscribeMessage('unserializable')
+  unserializable() { return of(1n, 'serializable', 'duplicate'); }
+
+  @SubscribeMessage('pattern')
+  @UseInterceptors({
+    intercept(context: ExecutionContext, _next: CallHandler) {
+      return of(context.switchToWs().getPattern());
+    },
+  })
+  pattern() {}
+}
+
+@WebSocketGateway({ path: '/events' })
+class DelayedAckGateway {
+  @SubscribeMessage('echo')
+  async echo() {
+    await Bun.sleep(15);
+    return 'duplicate';
+  }
+}
+
+async function ackClient(providers: Type[] = [AckGateway]) {
+  const app = await appFor(providers);
+  await app.listen(0, '127.0.0.1');
+  return { app, client: await connect((await app.getUrl()).replace(/^http/, 'ws') + '/events') };
+}
+
+test('numeric and string message ids each receive one ack across gateways', async () => {
+  const { client } = await ackClient([AckGateway, DelayedAckGateway]);
+  client.send('echo', 'one', 7);
+  client.send('echo', 'two', 'next');
+  await waitForFrames(client.frames, 2);
+  await Bun.sleep(30);
+  expect(client.frames).toEqual(['{"id":7,"data":"one"}', '{"id":"next","data":"two"}']);
+});
+
+test.skipIf(!Ack)('@Ack receives the optional callback and sends only the first manual ack', async () => {
+  const { client } = await ackClient();
+  client.send('manual', 'later', 'request');
+  client.send('manual', 'legacy');
+  client.socket.send('{"event":"manual","data":1,"ack":"x"}');
+  client.send('manual', undefined, 'empty');
+  await waitForFrames(client.frames, 4);
+  expect(client.frames.slice(0, 2)).toEqual(['{"hasAck":false}', '{"hasAck":false}']);
+  expect(client.frames.slice(2)).toEqual(['{"id":"request","data":"later"}', '{"id":"empty"}']);
+});
+
+test('events, observable emissions and exceptions preserve their ack semantics', async () => {
+  const { client } = await ackClient([AckGateway, Gateway]);
+  client.send('wrapped', 'event', 1);
+  client.send('many', null, 2);
+  client.send('failure', null, 3);
+  client.send('pattern', null, 4);
+  await waitForFrames(client.frames, 4);
+  expect(client.frames.map(frame => JSON.parse(frame))).toEqual([
+    { event: 'reply', data: 'event' },
+    { id: 2, data: 1 },
+    expect.objectContaining({
+      event: 'exception',
+      data: expect.objectContaining({ status: 'error', message: 'failed' }),
+    }),
+    { id: 4, data: 'pattern' },
+  ]);
+});
+
+test('an unserializable ack is logged and a later serializable emission can ack', async () => {
+  const errors = spyOn(Logger.prototype, 'error').mockImplementation(() => {});
+  try {
+    const { client } = await ackClient();
+    client.send('unserializable', null, 1);
+    await waitForFrames(client.frames, 1);
+    expect(client.frames).toEqual(['{"id":1,"data":"serializable"}']);
+    expect(errors).toHaveBeenCalledTimes(1);
+    expect(errors).toHaveBeenCalledWith(expect.any(TypeError));
+  } finally {
+    errors.mockRestore();
+  }
+});
+
+test('invalid ids are ignored and ack-mode replies wrap returned ids', async () => {
+  const { client } = await ackClient();
+  client.send('echo', 'object', { invalid: true });
+  client.send('echo', 'null', null);
+  client.send('echo', 'NaN', NaN);
+  client.socket.send('{"event":"echo","data":"infinite","id":1e999}');
+  await waitForFrames(client.frames, 4);
+  expect(client.frames.splice(0)).toEqual(['"object"', '"null"', '"NaN"', '"infinite"']);
+
+  const first = Promise.withResolvers<unknown>();
+  const second = Promise.withResolvers<unknown>();
+  const resolves = new Map([[7, first.resolve], [8, second.resolve]]);
+  client.socket.addEventListener('message', ({ data }) => {
+    const frame = JSON.parse(data) as { id: number; data: unknown };
+    resolves.get(frame.id)?.(frame.data);
+    resolves.delete(frame.id);
+  });
+  client.send('slowEcho', null, 7);
+  client.send('echo', { id: 7, data: 'saved' }, 8);
+  expect(await second.promise).toEqual({ id: 7, data: 'saved' });
+  expect(resolves.has(7)).toBe(true);
+  expect(await first.promise).toBe('original');
+});
+
+test.skipIf(!Ack)('calling @Ack after disconnect is a no-op', async () => {
+  const { app, client } = await ackClient([AckGateway, Gateway]);
+  client.send('hold', null, 'closed');
+  const ack = await app.get(AckGateway).pending.promise;
+  expect(ack).toBeFunction();
+  const [peer] = app.get(Gateway).server.clients;
+  const disconnected = once(peer!, 'disconnect');
+  client.socket.close();
+  await Promise.all([client.closed, disconnected]);
+  expect(() => ack!('ignored')).not.toThrow();
+  expect(client.frames).toEqual([]);
+});
+
+test('concurrency and backlog options are validated before listening', () => {
+  for (const maxConcurrentMessages of [0, -1, 0.1, Infinity, NaN]) {
+    expect(() => new BunWsAdapter(undefined, { maxConcurrentMessages })).toThrow('maxConcurrentMessages');
+  }
+  for (const maxQueuedMessages of [-1, 0.1, Infinity, NaN]) {
+    expect(() => new BunWsAdapter(undefined, { maxQueuedMessages })).toThrow('maxQueuedMessages');
+  }
+  expect(() => new BunWsAdapter(undefined, { maxQueuedMessages: 0 })).not.toThrow();
+});
+
+test('one client shares a bounded queue across gateways and overflow drops its pending jobs', async () => {
+  const started = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  let calls = 0;
+  @WebSocketGateway({ path: '/events' })
+  class Blocking {
+    @SubscribeMessage('wait')
+    async wait() {
+      calls++;
+      started.resolve();
+      await release.promise;
+      return 'finished';
+    }
+  }
+  const app = await appFor([Gateway, Blocking], undefined, { maxConcurrentMessages: 1, maxQueuedMessages: 1 });
+  await app.listen(0, '127.0.0.1');
+  const url = (await app.getUrl()).replace(/^http/, 'ws') + '/events';
+  const first = await connect(url);
+  const second = await connect(url);
+  try {
+    first.send('wait');
+    await started.promise;
+    first.send('wait');
+    second.send('scalar', 'ok');
+    await waitForFrames(second.frames, 1);
+    expect(second.frames).toEqual(['"ok"']);
+    first.send('scalar', 'full');
+    expect(await first.closed).toMatchObject({ code: 1013, reason: 'Message queue full' });
+    expect(first.frames).toEqual([]);
+  } finally {
+    release.resolve();
+  }
+  await Bun.sleep(10);
+  expect(calls).toBe(1);
+});
+
+test('queued messages drain in order and release capacity', async () => {
+  const app = await appFor([AckGateway], undefined, { maxConcurrentMessages: 1, maxQueuedMessages: 1 });
+  await app.listen(0, '127.0.0.1');
+  const client = await connect((await app.getUrl()).replace(/^http/, 'ws') + '/events');
+  for (let i = 0; i < 2; i++) {
+    client.send('slowEcho');
+    client.send('echo', 'next');
+    await waitForFrames(client.frames, 2);
+    expect(client.frames.splice(0)).toEqual(['"original"', '"next"']);
+  }
+});
+
+test('a large backlog of synchronous handlers drains without recursive subscriptions', () => {
+  const adapter = new BunWsAdapter(undefined, { maxConcurrentMessages: 1, maxQueuedMessages: 2_000 });
+  const sent: string[] = [];
+  const socket = { readyState: 1, send: (frame: string) => sent.push(frame) };
+  const client = new BunWsClient(socket as unknown as Bun.ServerWebSocket<BunUpgrade>, '');
+  const blocked = new Subject<number>();
+  const handler = { message: 'go', callback: (n: number) => n ? of(n) : blocked, isAckHandledManually: false };
+  adapter.bindMessageHandlers(client, [handler], value => isObservable(value) ? value : of(value));
+  for (let data = 0; data <= 2_000; data++) client.emit('message', { event: 'go', data });
+  expect(sent).toHaveLength(0);
+  blocked.complete();
+  expect(sent).toEqual(Array.from({ length: 2_000 }, (_, i) => String(i + 1)));
+  client.emit('disconnect');
+});
+
+test.each([0, -1])('send status %i distinguishes dropped replies and acks from buffered frames', status => {
+  for (const id of [1, undefined]) {
+    const adapter = new BunWsAdapter();
+    const server = new BunWsServer(() => undefined, () => {});
+    const upgrade = server.upgrade(new Request('http://localhost'));
+    const sent: string[] = [];
+    const codes: number[] = [];
+    const socket = {
+      readyState: 1,
+      send(data: string) { sent.push(data); return status; },
+      close(code: number) { codes.push(code); },
+    };
+    server.on('connection', (client: BunWsClient) => {
+      client.send('');
+      const handler = { message: 'go', callback: () => of('ok'), isAckHandledManually: false };
+      adapter.bindMessageHandlers(client, [handler], () => of('ok'));
+    });
+    upgrade.open(socket as unknown as Bun.ServerWebSocket<BunUpgrade>);
+    upgrade.message(JSON.stringify({ event: 'go', id }));
+    expect(sent).toEqual(['', id ? '{"id":1,"data":"ok"}' : '"ok"']);
+    expect(codes).toEqual(status === 0 ? [1013] : []);
+    upgrade.close(1000, '');
+  }
+});
+
+test.each(['app', 'listener'])('%s close sends 1001 to connected clients without forcing HTTP shutdown', async target => {
+  const app = await appFor([Gateway], { forceCloseConnections: false });
+  await app.listen(0, '127.0.0.1');
+  const url = (await app.getUrl()).replace(/^http/, 'ws') + '/events';
+  const client = await connect(url);
+  const { server } = app.get(Gateway);
+  if (target === 'app') {
+    apps.splice(apps.indexOf(app), 1);
+    await app.close();
+  } else {
+    const listener = app.getHttpServer();
+    await listener.close();
+    listener.listen(Number(new URL(url).port), '127.0.0.1');
+    const again = await connect(url);
+    again.send('scalar', 'ok');
+    await waitForFrames(again.frames, 1);
+    const disconnected = once([...server.clients][0], 'disconnect');
+    again.socket.close();
+    await Promise.all([again.closed, disconnected]);
+  }
+  expect((await client.closed).code).toBe(1001);
+  expect(server.clients.size).toBe(0);
+});
+
+test('shutdown terminates an unresponsive socket and ignores a late disconnect', async () => {
+  const server = new BunWsServer(() => undefined, () => {});
+  const upgrade = server.upgrade(new Request('http://localhost'));
+  let terminated = 0;
+  const socket = { close() {}, terminate() { terminated++; } };
+  upgrade.open(socket as unknown as Bun.ServerWebSocket<BunUpgrade>);
+  const codes: number[] = [];
+  const [peer] = server.clients;
+  peer.on('disconnect', (_reason: string, code: number) => codes.push(code));
+  await Promise.all([server.close(), server.close()]);
+  upgrade.close(1001, 'late');
+  expect(codes).toEqual([1006]);
+  expect(terminated).toBe(1);
+  expect(server.clients.size).toBe(0);
+});
+
 test('configured payload limit closes oversized messages on the shared listener', async () => {
   const app = await appFor([Gateway], undefined, { maxPayloadLength: 128 });
   await app.listen(0, '127.0.0.1');
@@ -156,7 +449,7 @@ test('configured payload limit closes oversized messages on the shared listener'
   expect(client.frames).toEqual([]);
 });
 
-test('return503OnClosing refuses WebSocket upgrades during the shutdown hook', async () => {
+test.if(nestMajor >= 12)('return503OnClosing refuses WebSocket upgrades during the shutdown hook', async () => {
   const entered = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
   class ShutdownGate {

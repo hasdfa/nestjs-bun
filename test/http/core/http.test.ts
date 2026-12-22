@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { EventEmitter } from 'node:events';
 import {
   Body, Catch, Controller, Get, Module, Param, Post, Put, Query, Req,
   RequestMethod, Version, VersioningType,
@@ -7,11 +8,14 @@ import type {
   ArgumentsHost, ExceptionFilter, MiddlewareConsumer, NestModule,
 } from '@nestjs/common';
 import { mkdtemp, rm } from 'node:fs/promises';
+import { WsAdapter } from '@nestjs/platform-ws';
+import { WebSocketGateway } from '@nestjs/websockets';
 import { BunAdapter, BunRequestWrapper, BunResponseWrapper } from '../../../src/http/index.js';
 import { inject } from '../../../src/testing/inject.js';
 import type { Handler } from '../../../src/http/router.js';
 
 import { httpApps, listen } from '../../helpers.js';
+import { nestMajor } from '../../nest.js';
 
 const { apps, create } = httpApps();
 
@@ -66,6 +70,36 @@ class TestModule implements NestModule {
 
 @Module({})
 class EmptyModule {}
+
+test('the HTTP shim rejects Node request and upgrade listeners but emits lifecycle events', async () => {
+  const app = await create(EmptyModule);
+  const server = app.getHttpAdapter().getHttpServer() as ReturnType<BunAdapter['getHttpServer']>;
+  for (const add of ['on', 'addListener', 'once', 'prependListener', 'prependOnceListener'] as const) {
+    for (const event of ['request', 'upgrade'] as const) {
+      expect(() => server[add](event, () => {})).toThrow(/BunWsAdapter.*Socket\.IO gateways their own port/);
+    }
+  }
+  expect(() => EventEmitter.prototype.on.call(server, 'request', () => {})).toThrow(/BunWsAdapter/);
+  expect(server.listenerCount('request') + server.listenerCount('upgrade')).toBe(0);
+  const events: string[] = [];
+  for (const event of ['listening', 'error', 'close']) {
+    server.on(event, () => { events.push(event); });
+  }
+  await listen(app);
+  server.emit('error', new Error('test'));
+  await server.close();
+  expect(events).toEqual(['listening', 'error', 'close']);
+});
+
+test('the stock WsAdapter cannot attach to the shared Bun HTTP port', async () => {
+  @WebSocketGateway()
+  class SharedGateway {}
+  @Module({ providers: [SharedGateway] })
+  class GatewayModule {}
+  const app = await create(GatewayModule);
+  app.useWebSocketAdapter(new WsAdapter(app));
+  await expect(app.init()).rejects.toThrow(/upgrade.*BunWsAdapter/);
+});
 
 test('real HTTP smoke, method collisions, verbs, params, query and trailing slash', async () => {
   const app = await create(TestModule);
@@ -202,7 +236,8 @@ test('exception filters and prefix-aware not-found handling', async () => {
   expect(await (await call('/api/missing')).json()).toMatchObject({ statusCode: 404, message: 'Cannot GET /api/missing' });
   const outside = await call('/missing');
   expect(outside.status).toBe(404);
-  expect(await outside.text()).toBe('');
+  if (nestMajor >= 12) expect(await outside.text()).toBe('');
+  else expect(await outside.json()).toMatchObject({ statusCode: 404, message: 'Cannot GET /missing' });
   const excludedPath = await call('/health', { method: 'POST' });
   expect(await excludedPath.json()).toMatchObject({ statusCode: 404, message: 'Cannot POST /health' });
 });

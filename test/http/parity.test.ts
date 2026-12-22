@@ -1,7 +1,8 @@
 import { expect, test } from 'bun:test';
+import * as common from '@nestjs/common';
 import {
-  Body, Controller, Cookies, Get, Header, HttpException, Module, Post, Req, RequestMethod, Res,
-  SignedCookies, StreamableFile, Version, VERSION_NEUTRAL, VersioningType,
+  Body, Controller, Get, Header, HttpException, Module, Post, Req, RequestMethod, Res,
+  StreamableFile, Version, VERSION_NEUTRAL, VersioningType,
 } from '@nestjs/common';
 import type {
   MiddlewareConsumer, NestModule, VersioningOptions,
@@ -14,6 +15,7 @@ import { Readable } from 'node:stream';
 import { BunAdapter, BunRequestWrapper, BunResponseWrapper } from '../../src/http/index.js';
 import type { Handler } from '../../src/http/router.js';
 import { httpApps, listen } from '../helpers.js';
+import { features, nestMajor } from '../nest.js';
 
 const { apps, create } = httpApps();
 
@@ -120,9 +122,6 @@ class Parity {
   webResponse() {
     return new Response('web', { status: 201, headers: { 'content-type': 'text/plain', 'x-web': 'yes' } });
   }
-
-  @Get('cookies')
-  cookies(@Cookies('theme') theme: string, @SignedCookies('user') user: string) { return { theme, user }; }
 }
 
 @Module({ controllers: [Parity] })
@@ -181,7 +180,7 @@ test('manual response, passthrough and raw end without a write', async () => {
   expect(await ended.text()).toBe('');
 });
 
-test('StreamableFile overrides, HEAD, failure before headers and web Response return', async () => {
+test('StreamableFile overrides, HEAD, and failure before headers', async () => {
   const call = await listen(await create(ParityModule));
   const file = await call('/file');
   expect(file.headers.get('content-disposition')).toBe('inline; filename="controller.txt"');
@@ -194,6 +193,10 @@ test('StreamableFile overrides, HEAD, failure before headers and web Response re
   const failed = await call('/file-error');
   expect(failed.status).toBe(500);
   expect(await failed.text()).toBe('read failed');
+});
+
+test.if(nestMajor >= 12)('controller can return a web Response', async () => {
+  const call = await listen(await create(ParityModule));
   const web = await call('/web-response');
   expect(web.status).toBe(201);
   expect(web.headers.get('x-web')).toBe('yes');
@@ -297,12 +300,40 @@ test('CORS preflight reflects request headers and sends the configured origin', 
   expect((await call('/api/items', { headers: { origin: 'https://other.test' } })).headers.has('access-control-allow-origin')).toBe(false);
 });
 
-test('helmet and cookie-parser work with the wrapper, preserving separate Set-Cookie fields', async () => {
+test('helmet and cookie-parser work with the wrapper', async () => {
   const secret = 'disposable-test-secret';
   const signed = 's:alice.' + createHmac('sha256', secret).update('alice').digest('base64').replace(/=+$/, '');
   const adapter = new BunAdapter();
-  const app = await create(ParityModule, adapter);
+  @Module({})
+  class EmptyModule {}
+  const app = await create(EmptyModule, adapter);
   app.use(helmet());
+  app.use(cookieParser(secret));
+  adapter.get('/cookies', (req: BunRequestWrapper & { cookies?: unknown; signedCookies?: unknown }, res: BunResponseWrapper) => {
+    res.json({ cookies: req.cookies, signed: req.signedCookies });
+  });
+  const call = await listen(app);
+  const response = await call('/cookies', {
+    headers: { cookie: 'theme=dark; user=' + encodeURIComponent(signed) },
+  });
+  expect(await response.json()).toEqual({ cookies: { theme: 'dark' }, signed: { user: 'alice' } });
+  expect(response.headers.get('x-content-type-options')).toBe('nosniff');
+  expect(response.headers.has('content-security-policy')).toBe(true);
+});
+
+test.if(features.cookies)('cookie decorators read parsed cookies and setCookie keeps separate Set-Cookie fields', async () => {
+  const { Cookies, SignedCookies } = common;
+  @Controller()
+  class CookieController {
+    @Get('cookies')
+    cookies(@Cookies('theme') theme: string, @SignedCookies('user') user: string) { return { theme, user }; }
+  }
+  @Module({ controllers: [CookieController] })
+  class CookieModule {}
+  const secret = 'disposable-test-secret';
+  const signed = 's:alice.' + createHmac('sha256', secret).update('alice').digest('base64').replace(/=+$/, '');
+  const adapter = new BunAdapter();
+  const app = await create(CookieModule, adapter);
   app.use(cookieParser(secret));
   adapter.get('/set-cookies', (_req, res: BunResponseWrapper) => {
     adapter.setCookie(res, 'a', '1');
@@ -314,12 +345,10 @@ test('helmet and cookie-parser work with the wrapper, preserving separate Set-Co
     headers: { cookie: 'theme=dark; user=' + encodeURIComponent(signed) },
   });
   expect(await response.json()).toEqual({ theme: 'dark', user: 'alice' });
-  expect(response.headers.get('x-content-type-options')).toBe('nosniff');
-  expect(response.headers.has('content-security-policy')).toBe(true);
   expect((await call('/set-cookies')).headers.getSetCookie()).toEqual(['a=1; Path=/', 'b=2; Path=/']);
 });
 
-test('a request during an in-progress shutdown hook receives 503', async () => {
+test.if(nestMajor >= 12)('a request during an in-progress shutdown hook receives 503', async () => {
   const entered = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
   class ShutdownGate {

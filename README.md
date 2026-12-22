@@ -1,14 +1,15 @@
 # nestjs-bun
 
-Native Bun HTTP and WebSocket adapters for NestJS 12, plus modules for Bun SQL, Redis, and cron.
+Native Bun HTTP and WebSocket adapters for NestJS 11 and 12, plus modules for Bun SQL, Redis, and cron.
 
 | Requirement | Supported |
 | --- | --- |
-| Runtime | Bun 1.4.3 and later |
-| NestJS | 12.6 and later in the 12.x series |
-| Module system | ESM with TypeScript declarations |
+| Runtime | Bun 1.4.3 and later. Prefer 1.5.0 or later for Redis subscription recovery. |
+| NestJS | `^11.0.1` or `^12.6.0` |
+| Module system | ESM with TypeScript declarations, loadable with `require()` under Bun |
 | HTTP transport | Bun.serve, including TLS and Unix sockets |
 | Optional dependencies | `@nestjs/websockets` for `./ws`, `@nestjs/microservices` for `./microservices` |
+| Socket.IO peers | `@nestjs/platform-socket.io` matching Nest (`^11.0.1 || ^12.6.0`), `socket.io@^4.8.0`, `@socket.io/bun-engine@0.1.2` |
 
 ## HTTP
 
@@ -16,7 +17,13 @@ Native Bun HTTP and WebSocket adapters for NestJS 12, plus modules for Bun SQL, 
 bun add nestjs-bun @nestjs/common@^12.6 @nestjs/core@^12.6 reflect-metadata rxjs
 ```
 
-For TypeScript, install `@types/bun` for the package's Bun type declarations. Enable `experimentalDecorators` and `emitDecoratorMetadata` in `tsconfig.json` and set `"type": "module"` in `package.json`.
+For Nest 11, install these versions and use matching versions of any optional Nest packages.
+
+```sh
+bun add nestjs-bun @nestjs/common@^11.0.1 @nestjs/core@^11.0.1 reflect-metadata rxjs
+```
+
+For TypeScript, install `@types/bun` and enable `experimentalDecorators` and `emitDecoratorMetadata`. The following example uses `"type": "module"`. In a CommonJS app, put startup in an `async function main()` and run the compiled app with Bun.
 
 ```ts
 import 'reflect-metadata';
@@ -38,15 +45,135 @@ const app = await NestFactory.create(AppModule, adapter);
 await app.listen(3000);
 ```
 
-Use `@Req() req: BunRequestWrapper` to access the WHATWG request at `req.native`. The built-in parser reads JSON, URL-encoded bodies, and text, with a default limit of 1 MiB per type. Set `{ rawBody: true }` in the Nest application options to retain parsed body bytes as a Buffer. Use `req.native.formData()` for multipart requests. To set a 64 KiB JSON limit without retaining the raw body, call `adapter.useBodyParser('json', false, { limit: 65536 })`.
+Use `@Req() req: BunRequestWrapper` to access the WHATWG request at `req.native`. The built-in parser reads JSON, URL-encoded bodies, and text, with a default limit of 1 MiB per type. Set `{ rawBody: true }` in the Nest application options to retain parsed body bytes as a Buffer. To set a 64 KiB JSON limit without retaining the raw body, call `adapter.useBodyParser('json', false, { limit: 65536 })`. For small multipart forms, use `req.native.formData()` on routes without upload interceptors. For streaming uploads, see [File uploads](#file-uploads).
 
-Use `@Res() res: BunResponseWrapper` for a manual reply. Its `raw` property is a Node Writable for piping streams. Nest's `@Sse()`, `StreamableFile`, and controller-returned web `Response` work through the usual Nest APIs.
+Use `@Res() res: BunResponseWrapper` for a manual reply. Its `raw` property is a Node Writable for piping streams. Use `await pipeline(source, res.raw)` from `node:stream/promises` for a source owned by the request. A disconnect cancels the pipeline. With plain `.pipe()`, the caller owns source cleanup. A raw stream failure before headers returns an empty 500 with `Cache-Control: no-store`. Nest's `@Sse()`, `StreamableFile`, and controller-returned web `Response` work through the usual Nest APIs.
 
 `adapter.useStaticAssets('./public', { prefix: '/assets' })` registers a static-file middleware at its call position. It ignores dotfiles and supports byte ranges and ETags. `app.enableCors(options)` registers a CORS middleware. Register both before `app.init()` or `app.listen()`.
 
 Set TLS through `new BunAdapter({ serve: { tls: { key, cert } } })` or Nest's `httpsOptions`. The latter accepts `key`, `cert`, `ca`, and `passphrase`. The server returned by `adapter.getHttpServer()` exposes the live Bun server at `.bun`.
 
 The adapter passes the experimental `http2` and `http3` options through to Bun.serve. The test suite covers HTTP/1.
+
+### Views
+
+Install the template engine your app uses, for example `bun add ejs`. ejs 7 ships no TypeScript declarations; `declare module 'ejs';` in a `.d.ts` file is enough to compile the examples below. Configure it on the adapter and return the view model from a controller method decorated with `@Render()`.
+
+```ts
+import { join } from 'node:path';
+import { Controller, Get, Render } from '@nestjs/common';
+import ejs from 'ejs';
+import { BunAdapter } from 'nestjs-bun';
+
+const adapter = new BunAdapter();
+adapter.setViewEngine({ engine: { ejs }, root: join(import.meta.dir, 'views') });
+adapter.setLocal('site', 'Docs');
+
+@Controller()
+class Pages {
+  @Get()
+  @Render('index')
+  home() { return { title: 'Home' }; }
+}
+```
+
+Include the controller in your Nest module and pass the adapter to `NestFactory.create`. The string form, `adapter.setBaseViewsDir('views').setViewEngine('ejs')`, imports the installed package on the first render. Use the object form if the package layout or a compiled bundle prevents that import from resolving. Restart the process after installing an engine whose string import has already failed. Nest forwards `app.setBaseViewsDir()`, `app.setViewEngine()`, and `app.setLocal()` at runtime. Use the adapter methods for TypeScript inference.
+
+The adapter uses the first entry in `engine`. It accepts an Express-style `(file, data, callback)` function or a module exposing `__express` or `renderFile`. EJS, Pug, and hbs work with this contract. A function can also return an HTML string or a promise of one. Wrap other engines in a function, as in this Nunjucks example.
+
+```ts
+import { relative } from 'node:path';
+import nunjucks from 'nunjucks';
+
+const env = new nunjucks.Environment(new nunjucks.FileSystemLoader(views));
+adapter.setViewEngine({
+  engine: { njk: (file, data, cb) => env.render(relative(views, file), data, cb) },
+  root: views,
+});
+```
+
+`root` (or its alias `templates`) takes a directory or an ordered list of directories and defaults to `views` relative to the working directory. When the view name has no extension, the adapter uses `viewExt` or the engine key. It checks each root for the view file, then checks each root for `<view>/index.<ext>`. Initial lookup rejects absolute names and paths that resolve outside the configured roots. It follows symlinks. The engine resolves its own partials, includes, and layouts.
+
+The adapter merges `defaultContext`, `setLocal()` values, and the handler result in that order. Choose the top-level keys yourself because engines read controls such as hbs's `layout` from the same object. Put request-derived data under a named property such as `return { user: dto }`. The adapter supplies the engine's `settings`.
+
+The `production` option controls view lookup caching and passes the cache flag to the engine. It defaults to `NODE_ENV === 'production'` at adapter construction. Disable it in development so changes to view files show on the next render.
+
+The `options` object is merged into the engine data and also available as `data.settings['view options']`. Engines that take compiler options separately need a wrapper. With EJS 7, pass the view roots and cache flag along with those settings.
+
+```ts
+adapter.setViewEngine({
+  engine: { ejs: (file, data, cb) => ejs.renderFile(file, data, {
+    delimiter: '?',
+    views: data.settings.views,
+    cache: data.settings['view cache'],
+  }, cb) },
+  root: ['views', 'shared'],
+});
+```
+
+Each app uses one engine. The adapter does not provide `res.render()`, `res.locals`, `app.render()`, or streaming views.
+
+## File uploads
+
+`nestjs-bun/multipart` provides `FileInterceptor`, `FilesInterceptor`, `FileFieldsInterceptor`, `AnyFilesInterceptor`, and `NoFilesInterceptor`. Use Nest's `@UploadedFile()` and `@UploadedFiles()` to read files. `@Body()` returns a null-prototype object with strings or arrays for repeated field names. Bracketed names remain literal keys.
+
+```ts
+import 'reflect-metadata';
+import {
+  Body, Controller, MaxFileSizeValidator, Module, ParseFilePipe, Post,
+  UploadedFile, UploadedFiles, UseInterceptors,
+} from '@nestjs/common';
+import { NestFactory } from '@nestjs/core';
+import { BunAdapter } from 'nestjs-bun';
+import { FileInterceptor, FilesInterceptor, MultipartModule, diskStorage } from 'nestjs-bun/multipart';
+import type { UploadedMultipartFile } from 'nestjs-bun/multipart';
+
+@Controller('upload')
+class UploadController {
+  @Post()
+  @UseInterceptors(FileInterceptor('file'))
+  one(@UploadedFile(new ParseFilePipe({ validators: [new MaxFileSizeValidator({ maxSize: 10 << 20 })] }))
+    file: UploadedMultipartFile, @Body() body: Record<string, string | string[]>) {
+    return { path: file.path, size: file.size, name: file.originalname, title: body.title };
+  }
+
+  @Post('many')
+  @UseInterceptors(FilesInterceptor('photos', 5, {
+    storage: diskStorage({ destination: './tmp', filename: (_req, _file, cb) => cb(null, crypto.randomUUID()) }),
+  }))
+  many(@UploadedFiles() files: UploadedMultipartFile[]) { return files.length; }
+}
+
+@Module({
+  imports: [MultipartModule.register({ dest: '/var/uploads', limits: { fileSize: 50 << 20 } })],
+  controllers: [UploadController],
+})
+class UploadModule {}
+
+const app = await NestFactory.create(UploadModule, new BunAdapter({ serve: { maxRequestBodySize: 1024 ** 3 } }));
+await app.listen(3000);
+```
+
+Set `dest` or `storage: diskStorage(...)` to stream files to disk. Without either, the interceptor uses `memoryStorage()` and exposes each file's `buffer`. Disk uploads expose `destination`, `filename`, and `path`. With disk storage, Nest's `FileTypeValidator` requires `fallbackToMimetype: true` to validate using the client-supplied MIME type. Set `fileFilter(req, file, cb)` to skip a file with `cb(null, false)`.
+
+Interceptor options override `MultipartModule.register()` defaults. Limit objects merge by key, and a local `dest` overrides module storage. Set `limits` to an object or a function receiving the request. Limits are inclusive.
+
+| Limit | Default | Response on excess |
+| --- | --- | --- |
+| `fileSize` (bytes per file) | Unlimited | 413 File too large |
+| `files` | Unlimited | 400 Too many files |
+| `fields` | Unlimited | 400 Too many fields |
+| `fieldSize` (bytes per value) | 1 MiB | 400 Field value too long |
+| `fieldNameSize` (bytes per name) | 100 | 400 Field name too long |
+| `parts` | 1000 | 400 Too many parts |
+| `headerPairs` (per part) | 2000 | 400 Multipart: Malformed part header |
+| `maxCount` or unlisted file field | Set by the interceptor | 400 Unexpected file field |
+
+Each part's headers also have a 16 KiB cap. Bun's listener-wide `maxRequestBodySize` defaults to 128 MiB and applies to the whole request. Raising it leaves the built-in JSON, URL-encoded, and text parsers' limits in effect. An upload interceptor consumes the multipart body, so read fields and files through the Nest decorators on those routes.
+
+Disk storage creates files with mode `0600` and uses random 32-character hex names by default. `originalname` contains the client's basename unless `preservePath` is set. Custom filename callbacks must return a single filename. An existing name results in a 409 and the existing file is preserved.
+
+Upload failures and client disconnects during parsing clean up partial and completed files. Once the handler starts, the application owns the files even if the client disconnects or the handler throws. Nest 11.2.8 and later 11.x releases, and Nest 12.6 and later 12.x releases, mark pipe rejections. On those versions, the interceptor removes rejected files when the response commits or the client disconnects, whichever happens first. Earlier Nest 11 releases leave files from pipe rejections on disk, as platform-express does. Clear `file.path` if an exception filter moves a file. Reservations are local to the process and use resolved paths, so custom names shared across processes or directory aliases through symlinks can race during deferred cleanup.
 
 ## WebSocket gateways
 
@@ -78,11 +205,90 @@ class EventsGateway {
 app.useWebSocketAdapter(new BunWsAdapter(app));
 ```
 
-Clients send `{"event":"join","data":null}`. Each non-null handler emission is JSON-serialized as returned. A gateway without its own port shares the HTTP listener. Gateways on the same port and path share a server. Topics are scoped by gateway server and process. The wrapper supports `client.subscribe`, `client.unsubscribe`, `client.publish`, `server.publish`, and `server.subscriberCount`.
+Clients send `{"event":"join","data":null}`. For messages without an ID, each non-null handler emission is JSON-serialized as returned. A gateway without its own port shares the HTTP listener. Gateways on the same port and path share a server. Topics are scoped by gateway server and process. The wrapper supports `client.subscribe`, `client.unsubscribe`, `client.publish`, `server.publish`, and `server.subscriberCount`.
 
 Configure listener-wide `maxPayloadLength`, `backpressureLimit`, and `idleTimeout` in the second argument to `new BunWsAdapter(app, options)`. The default maximum payload is 1 MiB. The backpressure and idle limits use Bun's defaults and compression is disabled. Clients observe close code 1006 for oversized messages on Bun 1.4.3 and 1009 starting with Bun 1.4.4.
 
 Gateway options support `path` and `perMessageDeflate: false`. Namespace and handshake hooks such as `verifyClient` and `allowRequest` are unsupported. For handshake-time authorization or origin checks, configure a trusted reverse proxy or choose a WebSocket adapter with handshake hooks.
+
+Each native WebSocket client shares a limit of 32 active handler invocations and 64 queued invocations across gateways. Tune `maxConcurrentMessages` and `maxQueuedMessages` on `BunWsAdapter`. Use a concurrency of 1 for ordered execution or a queue size of 0 to reject excess work immediately. Overflow closes the connection with code 1013 and discards queued work. Running promises may still finish. A dropped nonempty send also requests a 1013 close if the socket is still open. Bun can disconnect a slow reader first. Buffered sends are never retried. Observe the native client's `disconnect` event for the reason and close code.
+
+Graceful shutdown sends code 1001 to native clients and gives them one second to disconnect before termination. Set Nest's `forceCloseConnections` to `true` for immediate termination. Long-running HTTP requests need their own deadlines.
+
+### Acknowledgments
+
+Send a string or finite number in `id` to request an acknowledgment for a JSON message. The first non-null handler result without an `event` property is sent as `{"id":1,"data":…}` for request ID `1`. Event-shaped results and exceptions are sent as event frames. Each request gets at most one acknowledgment, even when several gateways handle the event.
+
+```ts
+import { Ack, MessageBody, SubscribeMessage } from '@nestjs/websockets';
+
+// Inside a gateway
+@SubscribeMessage('echo')
+echo(@MessageBody() data: string) { return data; }
+
+@SubscribeMessage('slow')
+slow(@MessageBody() data: string, @Ack() ack?: (result?: unknown) => void) {
+  setTimeout(() => ack?.(data), 20);
+}
+```
+
+`@Ack()` handles acknowledgment manually and is `undefined` for requests without an ID. Calling it with no value omits `data`. Nest versions without `@Ack()` still support acknowledgments from returned values. The protocol supports a single JSON value per acknowledgment.
+
+For clients using acknowledgments, assign a unique pending ID to every request and keep application pushes event-shaped. This lets the client route frames with `event` to its event handlers and use a `Map` from `id` to pending resolvers for acknowledgment frames. Delete each entry when its acknowledgment resolves or its timeout expires, and reject pending requests on disconnect.
+
+```js
+ws.send(JSON.stringify({ event: 'echo', data: 'hello', id: 1 }));
+// Receives {"id":1,"data":"hello"}
+```
+
+## Socket.IO (experimental)
+
+`BunIoAdapter` is experimental and requires Bun. When sharing the HTTP port, clients must set `transports: ['websocket']`. Long-polling requests receive HTTP 400, and gateways using `cors`, `connectionStateRecovery`, or dynamic namespaces are refused at startup. For full Socket.IO support, use Nest's stock `IoAdapter` on a dedicated port. The shared-port adapter requires exactly `@socket.io/bun-engine@0.1.2` and patches its heartbeat scheduling to clear pending timers before replacing them.
+
+```sh
+bun add @nestjs/platform-socket.io socket.io @socket.io/bun-engine@0.1.2
+```
+
+```ts
+import { BunIoAdapter } from 'nestjs-bun/socket.io';
+
+// Before app.init() or app.listen(), with BunAdapter as the HTTP adapter
+app.useWebSocketAdapter(new BunIoAdapter(app));
+```
+
+Use `@WebSocketGateway({ transports: ['websocket'] })` on shared-port gateways (port 0). Configure clients with `io(url, { transports: ['websocket'] })`. The default path is `/socket.io/`. Use the same spelling for every gateway sharing a path, including a consistent choice about specifying the default explicitly. The first gateway on a path owns the server options.
+
+Supported shared-port server options are `path`, `transports: ['websocket']`, `pingInterval`, `pingTimeout`, `connectTimeout`, `maxHttpBufferSize`, `adapter`, and `parser`. Timeouts and the frame limit must be positive safe integers. Both `connectTimeout` and the sum of `pingInterval` and `pingTimeout` must fit in 2,147,483,647 ms. The frame limit defaults to 1,000,000 bytes or the listener limit if lower. It cannot exceed the listener limit, which defaults to 1 MiB. If you configure a listener-wide WebSocket `idleTimeout`, keep it longer than the heartbeat interval.
+
+At startup the shared-port adapter also refuses other transport configurations and the options `allowRequest`, `verifyClient`, `upgradeTimeout`, `cleanupEmptyChildNamespaces`, `serveClient`, `cookie`, `perMessageDeflate`, `httpCompression`, `allowEIO3`, `allowUpgrades`, `initialPacket`, `wsEngine`, `destroyUpgrade*`, `addTrailingSlash`, `httpRequestBodyTimeout`, `maxBufferedChunks`, and unknown options. Gateways with their own port, such as `@WebSocketGateway(3001)`, are delegated to Nest's stock `IoAdapter` on a Node HTTP listener.
+
+Register authorization middleware on each namespace in the gateway's `afterInit`. Use `server.use` for the root namespace and `namespace.use` for a named namespace. Browsers do not apply CORS to WebSocket upgrades, so check the origin explicitly where required.
+
+```ts
+// Inside the root gateway
+afterInit(server: import('socket.io').Server) {
+  server.use((socket, next) => {
+    if (socket.handshake.headers.origin !== 'https://app.example.com') {
+      return next(new Error('Origin refused'));
+    }
+    next();
+  });
+}
+```
+
+Put checks that must run before Engine.IO creates a session in a reverse proxy.
+
+| Behavior | Nest 12.6.x | Nest 11.0.1 through 11.x |
+| --- | --- | --- |
+| Creating gateway and namespaced joins | Adapter validates the supplied options at startup | Same |
+| Later gateway sharing a path without a namespace | Nest rejects differing connection hooks and warns about other ignored options | Nest 11.0.1 silently uses the first gateway's options |
+| Different spellings of the same path | Rejected | Rejected |
+| Acknowledgments | Returned values and manual `@Ack()` | Returned values throughout. Manual `@Ack()` requires a version that exports it, such as 11.2.14 |
+| Message handling | Nest's per-event concurrency limits, error isolation, and repeated-binary checks | Inherits the installed Nest adapter's behavior. Those checks are absent in 11.0.1 |
+| `createWithoutListener` | Inherited from Nest | Unavailable in 11.0.1 |
+| `return503OnClosing` during shutdown hooks | Returns 503 for new handshakes | Nest 11.0.1 does not call the HTTP adapter's `beforeClose` hook |
+
+Stock `IoAdapter` and `WsAdapter` gateways fail at startup on the shared Bun HTTP port. Use `BunIoAdapter` for Socket.IO and `BunWsAdapter` for native WebSocket gateways on that port.
 
 ## SQL pools and PostgreSQL notifications
 
@@ -134,7 +340,11 @@ class Cache {
 class CacheModule {}
 ```
 
-`await pubSub.subscribe(channel, handler)` returns an async unsubscribe function. `pubSub.publish(channel, message)` publishes through the primary connection. Named clients use `@InjectRedis(name)` and `@InjectRedisPubSub(name)`. Both `forRoot` and `forRootAsync` accept `{ url, options }` as connection configuration.
+`await pubSub.subscribe(channel, handler)` returns an async unsubscribe function. `pubSub.publish(channel, message)` publishes through the primary connection. Named clients use `@InjectRedis(name)` and `@InjectRedisPubSub(name)`. Both `forRoot` and `forRootAsync` accept `{ url, options, sentinel }` as connection configuration.
+
+Register each Redis connection name only once per Nest application, including the default connection. Active exact and pattern subscriptions are restored after reconnection. Redis Pub/Sub offers at-most-once delivery. Messages published during an outage can be lost. Use durable storage for work that must survive a disconnect.
+
+Use `await pubSub.psubscribe('users.*', (message, channel, pattern) => …)` to subscribe to a Redis glob. The third argument to the handler is the matched pattern, and the returned function unsubscribes that listener. The pattern socket opens on first use and resubscribes after reconnecting. When constructing `RedisPubSub` directly, pass the publisher's endpoint as the second argument, `new RedisPubSub(client, { url, options })`. If your app changes the host or port in `REDIS_URL` or `VALKEY_URL` after startup, pass `url` explicitly so the publisher and subscriber use the same endpoint.
 
 ## Redis transport
 
@@ -157,7 +367,38 @@ await client.close();
 await service.close();
 ```
 
-The transport exchanges requests, streaming replies, events, and packet metadata with the stock Nest Redis transport. It uses exact patterns.
+The transport exchanges requests, streaming replies, events, and packet metadata with the stock Nest Redis transport. Set `wildcards: true` on `BunRedisServer` to subscribe handlers as Redis glob patterns. For example, `@MessagePattern('users.*')` answers `send('users.created', data)` on `users.created.reply`. `RedisContext.getChannel()` returns the concrete channel. `maxWildcardChannelLength` limits the concrete channel of a wildcard-matched request to 1024 characters by default. Set it to `0` to disable the limit. Exact matches and events bypass the limit. On a wildcard server, `unwrap()[1]` is `undefined` because pattern subscriptions use a separate socket.
+
+A `BunRedisClient` accepts up to `maxPendingRequests` (default 1024) simultaneous RPCs. The default `requestTimeoutMs` is 30,000 ms from registration to the first reply and between subsequent replies. Increase it for long-running calls. Set it to 0 only when the caller enforces its own deadline. A timeout or disconnect can leave the outcome of an operation unknown. The client does not replay requests. Use idempotent handlers before adding retries.
+
+Monitor `status` for connection changes. Bun may report a transient loss only when reconnecting. The transport waits for subscription restoration before reporting recovery. After retry exhaustion, close and reconnect the transport.
+
+### Wildcards and stock Nest 11
+
+With a stock Nest 11 wildcard server, requests matched by a pattern go unanswered because replies are sent to the subscribed pattern's reply channel (`users.*.reply`). Use `BunRedisServer` or Nest 12 for wildcard request/reply.
+
+### Redis Sentinel
+
+Pass `sentinel` to `BunRedisModule.forRoot`, `BunRedisServer` or `BunRedisClient`. At connect, the package asks the listed Sentinels in order for the master's address and checks that the candidate reports the master role. The package replaces the host and port in `url` and preserves its scheme, credentials, and database. Each Sentinel URL carries its own credentials. Data-node TLS options go in `options` and Sentinel TLS options go in `sentinel.options`. `sentinel.options.connectionTimeout` bounds each attempt and defaults to 2000 ms.
+
+```ts
+BunRedisModule.forRoot({
+  url: 'rediss://:data-pw@redis-master',
+  sentinel: { name: 'mymaster', sentinels: ['redis://:sentinel-pw@sentinel-1:26379', 'redis://:sentinel-pw@sentinel-2:26379'] },
+});
+```
+
+Discovery runs once and reconnects use the same address. After a failover, writes fail with `READONLY` once Sentinel demotes the old master. If the old master is gone, the connection closes after retries. Restart the process, or `close()` and reconnect a transport, to discover the new master. A wrong Sentinel password is reported as “Connection closed”.
+
+For automatic failover in messaging, use the stock Nest Redis transport with ioredis' `sentinels` and `name` options. Set positive `retryAttempts` and `retryDelay` on the server and each client. The retry window should cover failure detection (`down-after-milliseconds`, 30 seconds by default) and promotion.
+
+```ts
+{ transport: Transport.REDIS, options: { sentinels: [{ host: 'sentinel', port: 26379 }], name: 'mymaster', retryAttempts: 120, retryDelay: 500 } }
+```
+
+### Redis Cluster
+
+Classic pub/sub, pattern subscriptions, and the Redis transport work against a single cluster node because Redis broadcasts those messages across the cluster. The connection stays pinned to that node. Bun's Redis client does not follow cluster redirects. For key commands on a cluster, use `ioredis.Cluster` directly. The stock Nest Redis transport creates a plain ioredis client.
 
 ## Cron
 
@@ -176,6 +417,8 @@ class JobsModule {}
 ```
 
 Jobs use Bun's in-process scheduler, register at bootstrap, and stop on application shutdown.
+
+During Nest shutdown, the cron registry, PostgreSQL notification registry and each module-managed Redis subscriber stop accepting work and wait up to five seconds each for running handlers. Return a promise for work that needs to finish. A timeout logs a warning and lets shutdown proceed. Remaining promises can outlive their connections.
 
 ## Dispatcher tests
 
@@ -206,9 +449,51 @@ The request and response wrappers support connect-style middleware that uses hea
 
 JSON replies use Bun's `application/json;charset=utf-8` (no space before `charset`); compare media types rather than exact header strings.
 
-The release uses an ordered router inside one `Bun.serve` fetch handler. Node and Nest 10/11, view engines, Socket.IO, WebSocket acknowledgments, wildcard Redis patterns, Redis Cluster/Sentinel, and multipart streaming to disk are outside the 0.1 scope.
+Node.js can import the package for tooling and unit tests. The first Bun-backed operation throws a `requires the Bun runtime` error.
+
+| Feature | Nest 11 | Nest 12 |
+| --- | --- | --- |
+| HTTP, native WebSockets, Redis transport, SQL, Redis and cron | 11.0.1+ | 12.6+ |
+| SSE disconnect during a guard | Before 11.1.25, the producer may subscribe and is torn down once. From 11.1.25, it stays unsubscribed. | Producer stays unsubscribed |
+| Async SSE setup can outlast `serve.idleTimeout` | 11.1.25+. Raise `serve.idleTimeout` for long setup on earlier patches. | Yes |
+| `@SseSignal` | 11.2.0+ | Yes |
+| `return503OnClosing`, controller-returned web `Response`, Nest cookie decorators and Redis packet metadata | Unavailable | Yes |
+| Not-found handler with a global prefix | Nest JSON 404 on all paths | Nest JSON 404 under the prefix and on excluded paths. Bare 404 elsewhere. |
+
+Routes use `path-to-regexp` 8 syntax on both majors.
+
+| Route | Dispatch behavior |
+| --- | --- |
+| `a/*` | Matches `/a/`, `/a/x` and `/a/x/y`. `/a` returns 404. |
+| `*` | Matches all paths including `/`. |
+| `a/*/b` | Matches `/a/x/b`. |
+| `ab*cd` | `*cd` is a named wildcard. Matches `/abcd`, `/abXcd` and `/abXYZ`. |
+| `f/:id?` or `f/:id(\\d+)` | Registration fails. Use braces for optional segments, such as `f{/:id}`. |
+
+For a TypeScript CommonJS consumer, use `module: nodenext` with TypeScript 5.8 or later, or `module: commonjs` with `moduleResolution: node10`. Bundlers can use `moduleResolution: bundler`. TypeScript's `node16` resolution rejects CommonJS imports of this ESM build.
+
+In a Nest 11 CommonJS app that uses HTTP and WebSocket gateways, compile this entry point and run it with `bun dist/main.js`.
+
+```ts
+import 'reflect-metadata';
+import { NestFactory } from '@nestjs/core';
+import { BunAdapter } from 'nestjs-bun';
+import { BunWsAdapter } from 'nestjs-bun/ws';
+import { AppModule } from './app.module';
+
+async function main() {
+  const app = await NestFactory.create(AppModule, new BunAdapter());
+  app.useWebSocketAdapter(new BunWsAdapter(app));
+  await app.listen(3000);
+}
+void main();
+```
+
+The release uses an ordered router inside one `Bun.serve` fetch handler. NestJS 10, Redis Cluster routing, automatic Sentinel failover, Socket.IO long polling on the shared port, and multer storage engines are outside its scope.
 
 ## Benchmarks
+
+These measurements cover the 0.1 release.
 
 With Nest's default body parser enabled, `nestjs-bun` served a median 28,461 text requests/s, 28,547 JSON requests/s, and 24,315 params-and-query requests/s. The paired median throughput ratios against Fastify on Node 24 were 2.254×, 2.501×, and 2.167×.
 
@@ -222,4 +507,4 @@ Measurements ran over loopback on a single shared VPS with two CPUs allotted to 
 
 ## Roadmap
 
-Future work includes cross-process WebSocket topics through Redis, native CookieMap access, S3 and cache modules, WebSocket acknowledgments, streaming multipart uploads, views, Socket.IO, and a Nest 11 build.
+Future work includes cross-process WebSocket topics through Redis, native CookieMap access, and S3 and cache modules.

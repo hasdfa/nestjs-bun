@@ -551,8 +551,8 @@ test('bootstraps the README example', async () => {
   const section = readme.split('## File uploads\n')[1];
   const example = section.split('```ts\n')[1].split('\n```')[0];
   const imports = {
-    '@hasdfa/nestjs-bun': new URL('../../src/http/index.ts', import.meta.url).href,
-    '@hasdfa/nestjs-bun/multipart': new URL('../../src/multipart/index.ts', import.meta.url).href,
+    'nestjs-bun': new URL('../../src/http/index.ts', import.meta.url).href,
+    'nestjs-bun/multipart': new URL('../../src/multipart/index.ts', import.meta.url).href,
     'reflect-metadata': import.meta.resolve('reflect-metadata'),
     '@nestjs/common': import.meta.resolve('@nestjs/common'),
     '@nestjs/core': import.meta.resolve('@nestjs/core'),

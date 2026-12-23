@@ -1,21 +1,16 @@
 # Upgrading from 0.3.0 to 1.0
 
-Keep your current package name, imports and Nest major version. Bun 1.4.3 or later and Nest `^11.0.1` or `^12.6.0` are supported. Use matching versions of the Nest packages in your app.
+Keep your current Nest major version. Bun 1.4.3 or later and Nest `^11.0.1` or `^12.6.0` are supported. Use matching versions of the Nest packages in your app.
 
 ## Install
 
-If the project already installs 0.3.0 from GitHub Packages, reuse its registry configuration. Otherwise add these lines to the project’s `.npmrc` and set `GH_PKG_TOKEN` through your shell or CI secret store. Use a GitHub personal access token (classic) with `read:packages` and access to [the package](https://github.com/users/hasdfa/packages/npm/package/nestjs-bun).
-
-```ini
-@hasdfa:registry=https://npm.pkg.github.com
-//npm.pkg.github.com/:_authToken=${GH_PKG_TOKEN}
-```
+Install from the public npm registry.
 
 ```sh
-bun add --exact @hasdfa/nestjs-bun@1.0.0
+bun add --exact nestjs-bun@1.0.0
 ```
 
-For the public npm package, use `bun add --exact nestjs-bun@1.0.0` once available and retain the `nestjs-bun` import prefix. GitHub registry configuration applies only to the scoped package. Keep a single installed copy so the test helper and WebSocket adapters recognize the HTTP adapter instance.
+If you used a scoped build, remove it and change the import prefix to `nestjs-bun` throughout the application, including subpaths. Remove any registry settings and CI credentials dedicated to that build. Keep a single installed copy so the test helper and WebSocket adapters recognize the HTTP adapter instance.
 
 ## Check the application
 

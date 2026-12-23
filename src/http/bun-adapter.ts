@@ -100,6 +100,10 @@ export class BunAdapter extends AbstractHttpAdapter<BunHttpServer, BunRequestWra
     this.httpServer[beginDrain]();
   }
 
+  waitForDispatches() {
+    return this.httpServer.waitForDispatches();
+  }
+
   close() {
     return this.httpServer?.close();
   }

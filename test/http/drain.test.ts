@@ -258,3 +258,49 @@ test('shutdown admits no new work and finishes a batch of concurrent requests', 
     await server.close();
   }
 });
+
+for (const forceCloseConnections of [true, false]) {
+  test('dispatch wait outlives native force and remains isolated after rebind, force=' + forceCloseConnections, async () => {
+    const adapter = new BunAdapter({ drainTimeoutMs: 125 });
+    adapter.initHttpServer({ forceCloseConnections });
+    const first = Promise.withResolvers<void>();
+    const second = Promise.withResolvers<void>();
+    const entered = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+    let calls = 0;
+    adapter.get('/', async (_, res) => {
+      const i = calls++;
+      entered[i].resolve();
+      await (i === 0 ? first : second).promise;
+      res.end('done');
+    });
+    try {
+      const server = adapter.listen(0, '127.0.0.1');
+      expect(() => adapter.waitForDispatches()).toThrow('beginDrain');
+      const original = fetch(server.bun!.url).catch(() => undefined);
+      await entered[0].promise;
+      adapter.beginDrain();
+      let done = false;
+      const waiting = adapter.waitForDispatches().then(() => { done = true; });
+      await adapter.close();
+      await original;
+      expect(done).toBe(false);
+      const lateWait = adapter.waitForDispatches();
+      adapter.listen(0, '127.0.0.1');
+      const current = fetch(server.bun!.url);
+      await entered[1].promise;
+      adapter.beginDrain();
+      let freshDone = false;
+      const fresh = adapter.waitForDispatches().then(() => { freshDone = true; });
+      first.resolve();
+      await Promise.all([waiting, lateWait]);
+      expect(freshDone).toBe(false);
+      second.resolve();
+      await fresh;
+      expect(await (await current).text()).toBe('done');
+    } finally {
+      first.resolve();
+      second.resolve();
+      await adapter.close();
+    }
+  });
+}

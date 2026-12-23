@@ -43,7 +43,7 @@ export class BunHttpServer extends EventEmitter {
   private drainStarted?: number;
   private drainTimer?: ReturnType<typeof setTimeout>;
   private closing?: Promise<void>;
-  private requests: { active: number; idle?: () => void } = { active: 0 };
+  private requests: { active: number; idle?: PromiseWithResolvers<void> } = { active: 0 };
 
   constructor(
     private readonly options: BunServeOptions,
@@ -132,6 +132,8 @@ export class BunHttpServer extends EventEmitter {
         fetch: this.fetch,
       } as Bun.Serve.Options<BunUpgrade, never>);
       this.#unix = socket;
+      // Late completions retain their own counter and cannot release the new listener.
+      if (this.draining) this.requests = { active: 0 };
       this.drainStarted = undefined;
     } catch (error) {
       this.emit('error', error);
@@ -162,11 +164,18 @@ export class BunHttpServer extends EventEmitter {
     }
   }
 
+  waitForDispatches(): Promise<void> {
+    if (this.drainTimeoutMs === undefined) throw new Error('Configure drainTimeoutMs to track HTTP dispatches');
+    if (!this.draining) throw new Error('Call beginDrain() before waiting for HTTP dispatches');
+    if (!this.requests.active) return Promise.resolve();
+    return (this.requests.idle ??= Promise.withResolvers<void>()).promise;
+  }
+
   [trackDispatch](handle: BunDispatch, request: Request, server?: Bun.Server<unknown>) {
     const requests = this.requests;
     requests.active++;
     const done = () => {
-      if (--requests.active === 0) requests.idle?.();
+      if (--requests.active === 0) requests.idle?.resolve();
     };
     try {
       const result = handle(request, server);
@@ -188,8 +197,6 @@ export class BunHttpServer extends EventEmitter {
     this.closing = this.stop(server).then(() => {
       this.closing = undefined;
       this.bun = undefined;
-      // Late completions must not decrement a rebound listener's counters.
-      this.requests = { active: 0 };
       this.emit('close');
     }, error => {
       this.closing = undefined;
@@ -212,7 +219,7 @@ export class BunHttpServer extends EventEmitter {
       }
       if (this.drainTimeoutMs === undefined) return await stopped;
       const requests = this.requests;
-      const idle = requests.active ? new Promise<void>(resolve => { requests.idle = resolve; }) : undefined;
+      const idle = this.waitForDispatches();
       const remaining = Math.max(0, this.drainTimeoutMs - (performance.now() - this.drainStarted!));
       const expired = new Promise<boolean>(resolve => { deadline = setTimeout(() => resolve(true), remaining); });
       if (await Promise.race([Promise.all([stopped, idle]).then(() => false), expired])) {

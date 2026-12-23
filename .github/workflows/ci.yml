@@ -133,6 +133,7 @@ jobs:
         with:
           node-version: '24'
       - run: bun install --frozen-lockfile
+      - run: ./scripts/optional-build.sh
       - run: ./scripts/pack-smoke.sh
         env:
           GITHUB_PACKAGE_DIR: ${{ matrix.bun == '1.5.0' && '.tmp/github-package' || '' }}

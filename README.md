@@ -13,7 +13,7 @@ Native Bun HTTP and WebSocket adapters for NestJS 11 and 12, plus modules for Bu
 
 ## After 1.0 (unreleased)
 
-- [HTTP lifecycle and installation](OPERATIONS.md) covers `wrapDispatch`, `await res.result()`, `beginDrain()`, `drainTimeoutMs`, coordinating multiple ports and the pnpm workaround for GitHub Packages.
+- [HTTP lifecycle and installation](OPERATIONS.md) covers `wrapDispatch`, `await res.result()`, `beginDrain()`, `waitForDispatches()`, `drainTimeoutMs`, coordinating multiple ports and the pnpm workaround for GitHub Packages.
 - [Routing and responses](ROUTING.md) covers selective body parsing, global 404 handling, static assets, peer addresses, trailing slashes, HEAD, web responses and JSON content types.
 - [Redis RPC shutdown](RPC.md) describes how to let accepted requests and events finish before disconnecting.
 - [Workers and PostgreSQL](DATA.md) covers `@Interval(ms)`, shutdown order, SQL errors, result keys and time zones.
@@ -502,6 +502,26 @@ Routes use `path-to-regexp` 8 syntax on both majors.
 | `f/:id?` or `f/:id(\\d+)` | Registration fails. Use braces for optional segments, such as `f{/:id}`. |
 
 For a TypeScript CommonJS consumer, use `module: nodenext` with TypeScript 5.8 or later, or `module: commonjs` with `moduleResolution: node10`. Bundlers can use `moduleResolution: bundler`. TypeScript's `node16` resolution rejects CommonJS imports of this ESM build.
+
+### Building without the HTTP dependency
+
+A runtime flag controls startup. Bun can still hoist external imports out of a dynamically imported local module when bundling a single file. Keep the package installed for runtime switching. To ship without it, use a separate entry point or remove the entire HTTP branch during the build.
+
+```ts
+// entry.ts
+if (process.env.HTTP_BUILD !== 'excluded' && process.argv[2] === 'on') {
+  await import('./http');
+}
+```
+
+```sh
+bun build entry.ts --target=bun --format=esm --external nestjs-bun \
+  --define 'process.env.HTTP_BUILD="excluded"' --minify-syntax --outfile=excluded.js
+```
+
+Use the scoped package name for GitHub Packages. Keep all HTTP and testing imports inside the excluded module. Verify the emitted file contains no package imports and run it outside the project without the dependency. CI exercises both package names.
+
+### CommonJS with gateways
 
 In a Nest 11 CommonJS app that uses HTTP and WebSocket gateways, compile this entry point and run it with `bun dist/main.js`.
 

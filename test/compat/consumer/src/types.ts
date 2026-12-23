@@ -1,5 +1,5 @@
 export type {
-  BunAdapter, BunAdapterOptions, BunHttpServer, BunRequestWrapper, BunResponseWrapper,
+  BunAdapter, BunAdapterOptions, BunDispatch, BunHttpServer, BunRequestWrapper, BunResponseWrapper,
   BunServeOptions, BunViewOptions, ExpressViewEngine, ViewData, ViewSettings,
 } from 'nestjs-bun';
 export type { BunWsAdapter, BunWsClient, BunWsOptions, BunWsServer, WsPayload } from 'nestjs-bun/ws';
@@ -14,5 +14,5 @@ export type {
   BunRedisSentinelOptions, InjectRedis, InjectRedisPubSub, RedisPubSub,
 } from 'nestjs-bun/redis';
 export type { BunRedisClient, BunRedisServer, BunRedisTransportOptions } from 'nestjs-bun/microservices';
-export type { BunCronModule, Cron } from 'nestjs-bun/cron';
+export type { BunCronModule, Cron, Interval } from 'nestjs-bun/cron';
 export type { inject } from 'nestjs-bun/testing';

@@ -12,7 +12,7 @@ if [[ -n ${GITHUB_PACKAGE_DIR:-} ]]; then
 fi
 stage="$work/package"
 "$bun_bin" run build --outDir "$stage/dist"
-cp package.json LICENSE README.md MIGRATION.md "$stage"
+cp package.json LICENSE README.md MIGRATION.md OPERATIONS.md DATA.md ROUTING.md RPC.md "$stage"
 (
   cd "$stage"
   "$bun_bin" -e '

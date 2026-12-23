@@ -14,14 +14,16 @@ async function failure(query: PromiseLike<unknown>) {
   } catch (error) {
     if (!(error instanceof Error)) throw error;
     const normalized = postgresFailure(error);
-    expect(normalized?.cause).toBe(error);
+    expect(normalized?.cause === error).toBe(true);
     return normalized;
   }
   throw new Error('Expected PostgreSQL error');
 }
 
 test('SQLSTATE and constraint normalization preserve both drivers’ exceptions', async () => {
-  expect(postgresFailure(Object.assign(new Error(), { code: 'ERR_POSTGRES_SERVER_ERROR' }))).toBeUndefined();
+  for (const code of ['ERR_POSTGRES_SERVER_ERROR', 'EPIPE', 'EBUSY', 'EINTR']) {
+    expect(postgresFailure(Object.assign(new Error(), { code }))).toBeUndefined();
+  }
   const url = postgresUrl();
   const holder = new Bun.SQL(url);
   const options = { max: 1, connection: { statement_timeout: 500, lock_timeout: 100 } };

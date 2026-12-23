@@ -1,12 +1,12 @@
-// Example application code. Keep the driver's exception available to logging and recovery code.
+import postgres from 'postgres';
+
 export function postgresFailure(cause: unknown) {
-  if (!(cause instanceof Error)) return;
-  const fields = cause as Error & { errno?: unknown; code?: unknown; constraint?: unknown; constraint_name?: unknown };
-  const state = [fields.errno, fields.code].find((key): key is string =>
-    typeof key === 'string' && /^[A-Z0-9]{5}$/.test(key));
-  if (!state) return;
-  const constraint = fields.constraint ?? fields.constraint_name;
-  return { state, constraint: typeof constraint === 'string' ? constraint : undefined, cause };
+  if (!(cause instanceof Bun.SQL.PostgresError || cause instanceof postgres.PostgresError)) return;
+  const native = cause instanceof Bun.SQL.PostgresError;
+  const state = native ? cause.errno : cause.code;
+  if (!state || !/^[A-Z0-9]{5}$/.test(state)) return;
+  const constraint = native ? cause.constraint : cause.constraint_name;
+  return { state, constraint, cause };
 }
 
 export function camelRow(row: Record<string, unknown>) {

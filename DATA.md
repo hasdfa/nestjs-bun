@@ -63,11 +63,11 @@ async function shutdown() {
 
 ## Moving from postgres.js to Bun.SQL
 
-`BunSqlModule` injects the native client. Keep mapping decisions in the application. The [example boundary](test/sql/driver-boundary.ts) and [PostgreSQL 18 tests](test/sql/driver-boundary.test.ts) exercise both drivers. Start with one pool and switch workers separately. Keep the previous driver available for rollback until the checks match your production queries.
+`BunSqlModule` injects the native client. Keep mapping decisions in the application. The [example boundary](https://github.com/hasdfa/nestjs-bun/blob/main/test/sql/driver-boundary.ts) and [PostgreSQL 18 tests](https://github.com/hasdfa/nestjs-bun/blob/main/test/sql/driver-boundary.test.ts) exercise both drivers. Start with one pool and switch workers separately. Keep the previous driver available for rollback until the checks match your production queries.
 
 ### Errors
 
-`postgresFailure(error)` checks Bun's `errno` and postgres.js's `code` for a five-character SQLSTATE. It reads `constraint` or `constraint_name` and retains the original error as `cause`. Propagate unknown exceptions. Match only a known constraint when treating a duplicate as success.
+`postgresFailure(error)` first checks the driver's error class, then reads Bun's `errno` and postgres.js's `code` for a five-character SQLSTATE. It reads `constraint` or `constraint_name` and retains the original error as `cause`. Propagate unknown exceptions. Match only a known constraint when treating a duplicate as success.
 
 | SQLSTATE | Example | Recovery decision |
 | --- | --- | --- |

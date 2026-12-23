@@ -105,7 +105,8 @@ for version; do
   )
 done
 
-if [[ -n ${GITHUB_PACKAGE_DIR:-} ]]; then
-  mkdir -p "$GITHUB_PACKAGE_DIR"
-  cp "$tarball" "$GITHUB_PACKAGE_DIR/package.tgz"
+output_dir=${GITHUB_PACKAGE_DIR:-${NPM_PACKAGE_DIR:-}}
+if [[ -n "$output_dir" ]]; then
+  mkdir -p "$output_dir"
+  cp "$tarball" "$output_dir/package.tgz"
 fi

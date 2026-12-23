@@ -109,12 +109,18 @@ export class BunRequestWrapper {
   get [hasNativeFraming]() { return this.server !== undefined; }
 
   get headers() {
-    return this.#headers ??= Object.fromEntries(this.native.headers);
+    if (this.#headers) return this.#headers;
+    const headers = this.native.headers;
+    // Bun's bulk conversion returns an array for Set-Cookie, unlike the iterator.
+    return this.#headers = typeof headers.toJSON === 'function' && !headers.has('set-cookie')
+      ? headers.toJSON()
+      : Object.fromEntries(headers);
   }
 
   get query() {
+    if (this.#query) return this.#query;
     const index = this.originalUrl.indexOf('?');
-    return this.#query ??= parse(index === -1 ? '' : this.originalUrl.slice(index + 1));
+    return this.#query = parse(index === -1 ? '' : this.originalUrl.slice(index + 1));
   }
 
   get hostname() {

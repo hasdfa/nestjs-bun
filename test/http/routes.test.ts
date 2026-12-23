@@ -68,3 +68,45 @@ test('not-found exclusions match a trailing slash before a query', async () => {
     expect(await response.text()).toBe(path === '/a' ? '' : 'excluded');
   }
 });
+
+test('single trailing parameters decode after splitting and stay isolated per request', async () => {
+  const adapter = new BunAdapter({ maxParamLength: 3 });
+  adapter.setErrorHandler((error: { getStatus(): number }, _req: unknown, res: BunResponseWrapper) =>
+    res.status(error.getStatus()).end());
+  adapter.get('/team/:id', (req, res) => {
+    expect(Object.getPrototypeOf(req.params)).toBeNull();
+    res.json(req.params);
+    req.params.extra = 'previous';
+  });
+  const call = (path: string) => adapter.dispatch(new Request('http://localhost/team/' + path));
+  for (const [path, value] of [['a%2Fb', 'a/b'], ['a+1/', 'a+1'], ['%25?q=1', '%']]) {
+    expect(await (await call(path)).json()).toEqual({ id: value });
+  }
+  for (const path of ['', 'a/b', 'a//']) expect((await call(path)).status).toBe(404);
+  expect((await call('%GG')).status).toBe(400);
+  expect((await call('abcd')).status).toBe(414);
+});
+
+test('native GET cache tracks registrations and still matches overlapping routes in order', async () => {
+  const adapter = new BunAdapter();
+  adapter.initHttpServer({});
+  adapter.registerParserMiddleware();
+  adapter.get('/team/:name', (req, res, next) => {
+    res.setHeader('x-team', String(req.params.name));
+    next();
+  });
+  adapter.get('/team/all', (_req, _res, next) => next());
+  const server = adapter.listen(0, '127.0.0.1');
+  try {
+    const url = new URL('/team/all', server.bun!.url);
+    expect((await fetch(url)).status).toBe(404);
+    adapter.get('/team/all', (req, res) => res.json(req.params));
+    for (const suffix of ['', '/?x=1']) {
+      const result = await fetch(url.href + suffix);
+      expect(result.headers.get('x-team')).toBe('all');
+      expect(await result.json()).toEqual({});
+    }
+  } finally {
+    await server.close();
+  }
+});

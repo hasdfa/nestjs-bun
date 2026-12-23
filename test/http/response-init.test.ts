@@ -34,3 +34,23 @@ test('headerless text and HEAD preserve method and status rules', async () => {
   expect(custom.status).toBe(203);
   expect(custom.headers.get('x-test')).toBe('one');
 });
+
+test('one response header survives serialization, inspection and late writes', async () => {
+  const res = new BunResponseWrapper('GET').setHeader('X-Value', 'original');
+  const response = await res.json({ toJSON: () => ({ value: res.getHeader('x-value') }) }).result();
+  res.setHeader('X-Value', 'later');
+  expect(response.headers.get('x-value')).toBe('original');
+  expect(await response.json()).toEqual({ value: 'original' });
+  expect(res.getHeader('x-value')).toBe('later');
+  const text = new BunResponseWrapper('GET').setHeader('Content-Type', 'text/csv');
+  expect((await text.send('hello').result()).headers.get('content-type')).toBe('text/csv');
+  expect(() => text.setHeader('invalid name', 'x')).toThrow();
+  expect(() => new BunResponseWrapper('GET').setHeader('x-value', 'bad\nvalue')).toThrow();
+});
+
+test('appending after setting a cookie preserves both values', async () => {
+  const res = new BunResponseWrapper('GET').setHeader('Set-Cookie', 'a=1');
+  res.appendHeader('set-cookie', 'b=2');
+  const response = await res.json({ ok: true }).result();
+  expect(response.headers.getSetCookie()).toEqual(['a=1', 'b=2']);
+});

@@ -3,12 +3,14 @@ import type { ReadableStreamDefaultReader } from 'node:stream/web';
 import type { StreamableFile } from '@nestjs/common';
 import { BunRawResponse, prepareStreamError } from './raw-response.js';
 
+type SingleHeader = { name: string; value: string };
 type HeaderValue = string | number | readonly string[];
 const jsonContentType = 'application/json;charset=utf-8';
 
 export class BunResponseWrapper {
   statusCode = 200;
   #headers?: Headers;
+  #single?: SingleHeader;
   #response?: Response;
   #pending?: Promise<Response>;
   #resolve?: (response: Response) => void;
@@ -55,6 +57,10 @@ export class BunResponseWrapper {
 
   // Response.json sets the content type itself; materialise it only when a handler reads headers.
   private get headers() {
+    if (this.#single) {
+      (this.#headers ??= new Headers()).set(this.#single.name, this.#single.value);
+      this.#single = undefined;
+    }
     if (this.#implicitJsonType) {
       (this.#headers ??= new Headers()).set('content-type', jsonContentType);
       this.#implicitJsonType = false;
@@ -63,6 +69,12 @@ export class BunResponseWrapper {
   }
 
   setHeader(name: string, value: HeaderValue) {
+    // Defer one simple header to the native response. Other values use Headers validation immediately.
+    if (!this.#headers && !this.#single && !this.#implicitJsonType && typeof name === 'string' && typeof value === 'string' &&
+      /^[a-zA-Z0-9-]+$/.test(name) && /^[ -~]+$/.test(value)) {
+      this.#single = { name, value };
+      return this;
+    }
     const headers = this.headers ?? (this.#headers = new Headers());
     if (typeof value === 'string' || typeof value === 'number') headers.set(name, String(value));
     else {
@@ -101,15 +113,16 @@ export class BunResponseWrapper {
   commit(body?: BodyInit | null) {
     if (!this.headersSent) {
       const payload = this.canSendBody ? body : null;
-      const headers = this.headers;
-      return this.finish(this.statusCode === 200 && !headers
-        ? new Response(payload)
-        : new Response(payload, { status: this.statusCode, headers }));
+      if (this.statusCode === 200 && !this.#headers && !this.#implicitJsonType && typeof payload === 'string') {
+        return this.finish(new Response(payload), this.#single);
+      }
+      return this.finish(new Response(payload, { status: this.statusCode, headers: this.headers }));
     }
     return this;
   }
 
-  private finish(response: Response) {
+  private finish(response: Response, single?: SingleHeader) {
+    if (single) response.headers.set(single.name, single.value);
     this.#response = response;
     this.#resolve?.(response);
     return this;
@@ -130,20 +143,22 @@ export class BunResponseWrapper {
   }
 
   json(body: unknown) {
-    const type = this.getHeader('content-type');
+    const type = this.#single && this.#single.name.toLowerCase() !== 'content-type'
+      ? undefined : this.getHeader('content-type');
     if (type === undefined && this.defaultJsonType === undefined && !this.headersSent && this.canSendBody &&
       body !== undefined && typeof body !== 'symbol' && typeof body !== 'function') {
       this.#implicitJsonType = true;
       const status = this.statusCode;
+      const single = this.#single;
       if (!this.#headers) {
-        if (status === 200) return this.finish(Response.json(body));
+        if (status === 200) return this.finish(Response.json(body), single);
         // Bun's numeric overload skips ResponseInit parsing, including status validation.
         if (typeof Bun !== 'undefined' && Number.isInteger(status) && status >= 200 && status <= 599) {
           const native = Response as typeof Response & { json(body: unknown, status: number): Response };
-          return this.finish(native.json(body, status));
+          return this.finish(native.json(body, status), single);
         }
       }
-      return this.finish(Response.json(body, { status, headers: this.#headers }));
+      return this.finish(Response.json(body, { status, headers: this.#headers }), single);
     }
     if (!type) this.setHeader('content-type', this.defaultJsonType ?? jsonContentType);
     return this.commit(JSON.stringify(body));

@@ -2,7 +2,7 @@ import { BadRequestException, HttpException, RequestMethod } from '@nestjs/commo
 import { LegacyRouteConverter } from '@nestjs/core/router/legacy-route-converter.js';
 import { match, parse, pathToRegexp } from 'path-to-regexp';
 import type { BodyParser } from './body-parser.js';
-import type { BunRequestWrapper } from './request.js';
+import { hasNativeFraming, type BunRequestWrapper } from './request.js';
 import type { BunResponseWrapper } from './response.js';
 
 type Params = BunRequestWrapper['params'];
@@ -70,6 +70,7 @@ export class Router {
   private readonly dynamicRoutes = new Map<string, Layer[]>();
   private readonly middleware: Layer[] = [];
   private readonly candidateCache = new Map<Layer[] | undefined, Map<string, Layer[]>>();
+  private readonly nativeGets = new Map<string, Layer[]>();
   private order = 0;
   notFound?: Handler;
   onError?: ErrorHandler;
@@ -98,6 +99,7 @@ export class Router {
   useParser(parser: BodyParser) {
     this.middleware.push({ kind: 'parser', parser, order: this.order++ });
     this.candidateCache.clear();
+    this.nativeGets.clear();
   }
 
   matcher(path: string, exact: boolean, limitParams = false) {
@@ -136,10 +138,23 @@ export class Router {
     } else {
       const prefix = tokens[0]?.type === 'text' ? tokens[0].value : '';
       const end = prefix.indexOf('/', 1);
-      layer.matches = this.matcher(pattern, exact, true);
+      if (exact && prefix.endsWith('/') && tokens.length === 2 && tokens[1].type === 'param') {
+        const name = tokens[1].name;
+        layer.matches = candidate => {
+          if (!candidate.startsWith(prefix) || candidate.length === prefix.length ||
+            candidate.indexOf('/', prefix.length) !== -1) return false;
+          const segment = candidate.slice(prefix.length);
+          const value = segment.includes('%') ? decodeURIComponent(segment) : segment;
+          if (value.length > this.maxParamLength) return paramTooLong;
+          const params: Params = Object.create(null);
+          params[name] = value;
+          return params;
+        };
+      } else layer.matches = this.matcher(pattern, exact, true);
       addLayer(this.dynamicRoutes, end === -1 ? '' : prefix.slice(0, end), layer);
     }
     this.candidateCache.clear();
+    this.nativeGets.clear();
   }
 
   private candidates(method: string, path: string) {
@@ -167,6 +182,18 @@ export class Router {
 
   dispatch(req: BunRequestWrapper, res: BunResponseWrapper) {
     const path = requestPath(req.originalUrl, this.strictTrailingSlash);
+    if (req.method === 'GET' && req[hasNativeFraming]) {
+      let layers = this.nativeGets.get(path);
+      if (!layers) {
+        layers = this.candidates('GET', path);
+        // Bun discards GET bodies. A leading parser has no middleware state to clear.
+        if (this.staticRoutes.has(path)) {
+          if (layers[0]?.kind === 'parser') layers = layers.slice(1);
+          this.nativeGets.set(path, layers);
+        }
+      }
+      return new Dispatch(this, req, res, path, layers).run();
+    }
     let candidates = this.candidates(req.method, path);
     if (this.preferExplicitHead && req.method === 'HEAD') {
       // A cached dynamic bucket may contain unrelated HEAD routes. Only defer GET

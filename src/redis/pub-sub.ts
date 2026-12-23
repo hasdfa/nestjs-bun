@@ -121,8 +121,12 @@ export class RedisPubSub {
     return this.publisher.publish(channel, message);
   }
 
-  drain() {
-    return this.handlers.drain(this.logger);
+  /** Stop dispatching and wait for accepted handlers. The first call sets the deadline. */
+  drain(timeoutMs = 5000) {
+    if (!Number.isInteger(timeoutMs) || timeoutMs < 0 || timeoutMs > 2_147_483_647) {
+      throw new RangeError('Redis drain timeout must be an integer from 0 to 2147483647 milliseconds');
+    }
+    return this.handlers.drain(this.logger, timeoutMs);
   }
 
   async close() {

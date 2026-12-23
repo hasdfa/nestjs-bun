@@ -202,3 +202,39 @@ test('pattern default endpoint matches Bun precedence and preserves the startup 
     expect({ exit, stdout, stderr }).toEqual({ exit: 0, stdout: 'pattern:hello\n', stderr: '' });
   }
 });
+
+test('manual drain ignores later deliveries, warns once on timeout and leaves the publisher open', async () => {
+  const url = redisUrl();
+  const client = new Bun.RedisClient(url);
+  const topics = new RedisPubSub(client, { url });
+  const active = Promise.withResolvers<void>();
+  const resume = Promise.withResolvers<void>();
+  const seen: string[] = [];
+  const handle = async (value: string) => {
+    seen.push(value);
+    if (seen.length === 2) active.resolve();
+    await resume.promise;
+  };
+  const warn = spyOn(Logger.prototype, 'warn').mockImplementation(() => {});
+  try {
+    expect(() => topics.drain(-1)).toThrow(RangeError);
+    await topics.subscribe('drain.start', handle);
+    await topics.psubscribe('drain.*', handle);
+    await topics.publish('drain.start', 'first');
+    await active.promise;
+    const pending = topics.drain(30);
+    expect(topics.drain()).toBe(pending);
+    await topics.publish('drain.start', 'late');
+    await pending;
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(seen).toEqual(['first', 'first']);
+    resume.resolve();
+    await topics.close();
+    expect(await client.send('PING', [])).toBe('PONG');
+  } finally {
+    warn.mockRestore();
+    resume.resolve();
+    await topics.close();
+    client.close();
+  }
+});

@@ -147,6 +147,7 @@ function targets(): Task[] {
       work.push({ scenario, target: { runtime: 'Bun', adapter: 'native-routes' } });
     }
   }
+  if (httpScenario) return work;
   for (const driver of ['bun-sql', 'pg', 'postgres']) work.push({ scenario: 'sql', target: { runtime: 'Bun', adapter: 'nestjs-bun', driver } });
   for (const driver of ['pg', 'postgres']) work.push({ scenario: 'sql', target: { runtime: 'Node', adapter: 'Fastify', driver } });
   for (const driver of ['bun-redis', 'ioredis']) work.push({ scenario: 'redis', target: { runtime: 'Bun', adapter: 'nestjs-bun', driver } });

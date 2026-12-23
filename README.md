@@ -535,6 +535,12 @@ The release uses an ordered router inside one `Bun.serve` fetch handler. NestJS 
 
 ## Benchmarks
 
+[Version 1.1.0 HTTP comparison](https://github.com/hasdfa/nestjs-bun/blob/main/bench/HTTP-1.1.0.md) · [Interactive charts](https://nestjs-bun-110-http-4596811.seemyslop.online)
+
+Across six Nest 12.6.3 workloads, nestjs-bun had the highest median throughput in four. `@tsgonest/platform-bun@0.20.0` led on JSON GET and ValidationPipe. Against Fastify on Node 24, nestjs-bun served 1.41–2.69× as many requests per second by paired median. Fastify had lower p99 latency on JSON GET. Each workload used a separate GitHub-hosted VM and 128 HTTP/1.1 connections.
+
+### Earlier benchmarks
+
 See [native load checks](https://github.com/hasdfa/nestjs-bun/blob/main/bench/SOAK.md) for the sustained workload and Redis recovery test and [endurance checks](https://github.com/hasdfa/nestjs-bun/blob/main/bench/ENDURANCE.md) for two-hour HTTP and WebSocket runs. The comparative measurements below cover the 0.1 release.
 
 With Nest's default body parser enabled, `nestjs-bun` served a median 28,461 text requests/s, 28,547 JSON requests/s, and 24,315 params-and-query requests/s. The paired median throughput ratios against Fastify on Node 24 were 2.254×, 2.501×, and 2.167×.

@@ -219,7 +219,7 @@ export class BunAdapter extends AbstractHttpAdapter<BunHttpServer, BunRequestWra
   private registerParser() {
     if (this.parserRegistered) return;
     this.parserRegistered = true;
-    this.router.use(this.parser.handle);
+    this.router.useParser(this.parser);
   }
 
   applyVersionFilter(handler: Function, version: VersionValue, options: VersioningOptions) {

@@ -100,10 +100,11 @@ export class BunResponseWrapper {
 
   commit(body?: BodyInit | null) {
     if (!this.headersSent) {
-      return this.finish(new Response(this.canSendBody ? body : null, {
-        status: this.statusCode,
-        headers: this.headers,
-      }));
+      const payload = this.canSendBody ? body : null;
+      const headers = this.headers;
+      return this.finish(this.statusCode === 200 && !headers
+        ? new Response(payload)
+        : new Response(payload, { status: this.statusCode, headers }));
     }
     return this;
   }
@@ -133,7 +134,16 @@ export class BunResponseWrapper {
     if (type === undefined && this.defaultJsonType === undefined && !this.headersSent && this.canSendBody &&
       body !== undefined && typeof body !== 'symbol' && typeof body !== 'function') {
       this.#implicitJsonType = true;
-      return this.finish(Response.json(body, { status: this.statusCode, headers: this.#headers }));
+      const status = this.statusCode;
+      if (!this.#headers) {
+        if (status === 200) return this.finish(Response.json(body));
+        // Bun's numeric overload skips ResponseInit parsing, including status validation.
+        if (typeof Bun !== 'undefined' && Number.isInteger(status) && status >= 200 && status <= 599) {
+          const native = Response as typeof Response & { json(body: unknown, status: number): Response };
+          return this.finish(native.json(body, status));
+        }
+      }
+      return this.finish(Response.json(body, { status, headers: this.#headers }));
     }
     if (!type) this.setHeader('content-type', this.defaultJsonType ?? jsonContentType);
     return this.commit(JSON.stringify(body));

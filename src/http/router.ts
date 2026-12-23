@@ -1,6 +1,7 @@
 import { BadRequestException, HttpException, RequestMethod } from '@nestjs/common';
 import { LegacyRouteConverter } from '@nestjs/core/router/legacy-route-converter.js';
 import { match, parse, pathToRegexp } from 'path-to-regexp';
+import type { BodyParser } from './body-parser.js';
 import type { BunRequestWrapper } from './request.js';
 import type { BunResponseWrapper } from './response.js';
 
@@ -9,12 +10,10 @@ export type Next = (error?: unknown) => void;
 export type Handler = (req: BunRequestWrapper, res: BunResponseWrapper, next: Next) => unknown;
 type ErrorHandler = (error: unknown, req: BunRequestWrapper, res: BunResponseWrapper, next: Next) => unknown;
 type Layer = {
-  kind: 'route' | 'middleware';
   method?: string;
   order: number;
-  fn: Handler;
   matches?: (path: string, url: string) => Params | false | typeof paramTooLong;
-};
+} & ({ kind: 'route' | 'middleware'; fn: Handler } | { kind: 'parser'; parser: BodyParser });
 
 const noParams = Object.freeze(Object.create(null)) as Params;
 export const paramTooLong = Symbol('parameter too long');
@@ -96,6 +95,11 @@ export class Router {
     for (const fn of handlers) this.add('middleware', undefined, typeof path === 'string' ? path : '/', false, fn);
   }
 
+  useParser(parser: BodyParser) {
+    this.middleware.push({ kind: 'parser', parser, order: this.order++ });
+    this.candidateCache.clear();
+  }
+
   matcher(path: string, exact: boolean, limitParams = false) {
     const matcher = match<Params>(path, { end: exact, trailing: false, sensitive: true });
     const optionalWildcard = path.includes('/{*');
@@ -142,13 +146,14 @@ export class Router {
     const fixed = this.staticRoutes.get(path);
     const dynamic = fixed ? undefined : this.dynamicRoutes.get(firstSegment(path));
     const key = fixed ?? dynamic;
-    const verb = registeredMethods.has(method) ? method : '';
     let methods = this.candidateCache.get(key);
-    const cached = methods?.get(verb);
+    const cached = methods?.get(method);
     if (cached) return cached;
+    const verb = registeredMethods.has(method) ? method : '';
+    if (!verb && methods?.has('')) return methods.get('')!;
     const bucket = fixed ? this.dynamicRoutes.get(firstSegment(path)) : dynamic;
     const unbucketed = this.dynamicRoutes.get('');
-    // Unknown paths and methods share a key. Match each candidate's path at dispatch time.
+    // Only cache registered verbs and route buckets, never arbitrary request strings.
     const candidates = [...this.middleware, ...(fixed ?? []), ...(bucket ?? []), ...(unbucketed ?? [])]
       .filter(layer => methodMatches(layer.method, method))
       .sort((a, b) => a.order - b.order);
@@ -228,6 +233,27 @@ class Dispatch {
     if (error != null) return this.fail(error);
     while (this.index < candidates.length) {
       const layer = candidates[this.index++];
+      if (layer.kind === 'parser') {
+        this.req.params = undefined;
+        try {
+          const pending = layer.parser.parse(this.req);
+          if (!pending) {
+            if (res.headersSent) return;
+            continue;
+          }
+          void pending.then(body => {
+            try {
+              this.req.body = body;
+              this.advance();
+            } catch (cause) {
+              this.fail(cause);
+            }
+          }, error => this.fail(layer.parser.error(error)));
+        } catch (cause) {
+          this.fail(cause);
+        }
+        return;
+      }
       let params: Params | false | typeof paramTooLong;
       try {
         params = layer.matches ? layer.matches(this.path, this.req.originalUrl) : noParams;

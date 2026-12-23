@@ -133,6 +133,10 @@ function targets(): Task[] {
     { runtime: 'Bun', adapter: 'nathapp', package: '@nathapp/nestjs-platform-bun@0.1.1' },
     { runtime: 'Bun', adapter: 'zaki', package: 'nestjs-platform-bun@0.1.0' },
   ];
+  if (httpScenario && process.env.BENCH_NPM_BASELINE) {
+    const { version } = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8'));
+    http.push({ runtime: 'Bun', adapter: 'npm', package: 'nestjs-bun@' + version });
+  }
   const work: Task[] = [];
   for (const scenario of httpCases) {
     if (httpScenario) {

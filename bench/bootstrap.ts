@@ -151,10 +151,10 @@ async function nest() {
   let wsMode: WsMode | undefined;
   let setupWs: ((app: INestApplication) => void) | undefined;
   const parserDisabled = adapterName === 'nestjs-bun/no-parser' || adapterName === 'native-routes';
-  if (adapterName === 'nestjs-bun' || parserDisabled) {
+  if (adapterName === 'nestjs-bun' || adapterName === 'npm' || parserDisabled) {
     const moduleUrl = adapterName === 'native-routes'
       ? pathToFileURL(requireEnv('PLATFORM_BUN_NATIVE_DIST') + '/http/index.js').href
-      : new URL('../../dist/http/index.js', import.meta.url).href;
+      : new URL(adapterName === 'npm' ? '../../.tmp/package/dist/http/index.js' : '../../dist/http/index.js', import.meta.url).href;
     const { BunAdapter }: { BunAdapter: new (options: { serve: { development: boolean } }) => AbstractHttpAdapter }
       = await import(moduleUrl);
     adapter = new BunAdapter({ serve: { development: false } });

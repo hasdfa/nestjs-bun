@@ -2,6 +2,11 @@ name: HTTP comparison
 
 on:
   workflow_dispatch:
+    inputs:
+      candidate:
+        description: Compare this build with the published version in package.json
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -34,16 +39,19 @@ jobs:
           curl -fsSL https://github.com/hatoo/oha/releases/download/v1.17.0/oha-linux-amd64 -o .tmp/bin/oha
           echo '85c6eb98066b8c8bd513b2dd96fafd8f9863249ea653606bae1ca2e3a75c43d2  .tmp/bin/oha' | sha256sum --check
           chmod +x .tmp/bin/oha
-      - name: Verify the build against the published npm archive
+      - name: Prepare the published npm baseline
         run: |
           version=$(bun -p 'require("./package.json").version')
           curl -fsSL "https://registry.npmjs.org/nestjs-bun/-/nestjs-bun-$version.tgz" -o .tmp/release.tgz
           tar -xzf .tmp/release.tgz -C .tmp package/dist
           bun run build
-          diff -qr dist .tmp/package/dist
+          if [[ "${{ inputs.candidate }}" != true ]]; then
+            diff -qr dist .tmp/package/dist
+          fi
       - run: bun bench/run.ts
         env:
           BENCH_HTTP_SCENARIO: ${{ matrix.scenario }}
+          BENCH_NPM_BASELINE: ${{ inputs.candidate && '1' || '' }}
           OHA: .tmp/bin/oha
       - uses: actions/upload-artifact@v4
         if: always()

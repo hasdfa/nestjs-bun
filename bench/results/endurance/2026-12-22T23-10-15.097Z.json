@@ -1,0 +1,746 @@
+{
+  "revision": "bbb1dde41fbb0df60049ad4929e4f1776ac2d72b",
+  "bun": "1.5.0",
+  "nest": "12.6.3",
+  "durationMs": 7200000,
+  "intervalMs": 200,
+  "subscribers": 8,
+  "payloadBytes": 256,
+  "start": "2026-12-22T23:10:15.793Z",
+  "end": "2026-12-23T01:10:16.385Z",
+  "complete": true,
+  "httpResponses": 143864,
+  "deliveries": 287728,
+  "cycles": 35966,
+  "replacements": 119,
+  "slowestCycleMs": 295.72852300014347,
+  "samples": [
+    {
+      "elapsedMs": 1,
+      "rssKiB": 69904,
+      "descriptors": 15,
+      "cycles": 0
+    },
+    {
+      "elapsedMs": 60115,
+      "rssKiB": 71380,
+      "descriptors": 19,
+      "cycles": 301
+    },
+    {
+      "elapsedMs": 120019,
+      "rssKiB": 70356,
+      "descriptors": 19,
+      "cycles": 600
+    },
+    {
+      "elapsedMs": 180182,
+      "rssKiB": 70976,
+      "descriptors": 19,
+      "cycles": 900
+    },
+    {
+      "elapsedMs": 240082,
+      "rssKiB": 72312,
+      "descriptors": 19,
+      "cycles": 1199
+    },
+    {
+      "elapsedMs": 300206,
+      "rssKiB": 71656,
+      "descriptors": 19,
+      "cycles": 1499
+    },
+    {
+      "elapsedMs": 360066,
+      "rssKiB": 72120,
+      "descriptors": 19,
+      "cycles": 1797
+    },
+    {
+      "elapsedMs": 420207,
+      "rssKiB": 72660,
+      "descriptors": 19,
+      "cycles": 2097
+    },
+    {
+      "elapsedMs": 480130,
+      "rssKiB": 73000,
+      "descriptors": 19,
+      "cycles": 2396
+    },
+    {
+      "elapsedMs": 540187,
+      "rssKiB": 73304,
+      "descriptors": 19,
+      "cycles": 2696
+    },
+    {
+      "elapsedMs": 600178,
+      "rssKiB": 72152,
+      "descriptors": 19,
+      "cycles": 2996
+    },
+    {
+      "elapsedMs": 660175,
+      "rssKiB": 72816,
+      "descriptors": 19,
+      "cycles": 3296
+    },
+    {
+      "elapsedMs": 720145,
+      "rssKiB": 72680,
+      "descriptors": 19,
+      "cycles": 3596
+    },
+    {
+      "elapsedMs": 780101,
+      "rssKiB": 72844,
+      "descriptors": 19,
+      "cycles": 3896
+    },
+    {
+      "elapsedMs": 840062,
+      "rssKiB": 73396,
+      "descriptors": 19,
+      "cycles": 4195
+    },
+    {
+      "elapsedMs": 900111,
+      "rssKiB": 73344,
+      "descriptors": 19,
+      "cycles": 4495
+    },
+    {
+      "elapsedMs": 960127,
+      "rssKiB": 73308,
+      "descriptors": 19,
+      "cycles": 4795
+    },
+    {
+      "elapsedMs": 1020106,
+      "rssKiB": 73604,
+      "descriptors": 19,
+      "cycles": 5095
+    },
+    {
+      "elapsedMs": 1080075,
+      "rssKiB": 73696,
+      "descriptors": 19,
+      "cycles": 5395
+    },
+    {
+      "elapsedMs": 1140072,
+      "rssKiB": 73576,
+      "descriptors": 19,
+      "cycles": 5695
+    },
+    {
+      "elapsedMs": 1200076,
+      "rssKiB": 73684,
+      "descriptors": 19,
+      "cycles": 5995
+    },
+    {
+      "elapsedMs": 1260057,
+      "rssKiB": 73888,
+      "descriptors": 19,
+      "cycles": 6295
+    },
+    {
+      "elapsedMs": 1320031,
+      "rssKiB": 74340,
+      "descriptors": 19,
+      "cycles": 6595
+    },
+    {
+      "elapsedMs": 1380041,
+      "rssKiB": 72908,
+      "descriptors": 19,
+      "cycles": 6895
+    },
+    {
+      "elapsedMs": 1440069,
+      "rssKiB": 73196,
+      "descriptors": 19,
+      "cycles": 7195
+    },
+    {
+      "elapsedMs": 1500057,
+      "rssKiB": 73076,
+      "descriptors": 19,
+      "cycles": 7495
+    },
+    {
+      "elapsedMs": 1560082,
+      "rssKiB": 73416,
+      "descriptors": 19,
+      "cycles": 7795
+    },
+    {
+      "elapsedMs": 1620043,
+      "rssKiB": 73176,
+      "descriptors": 19,
+      "cycles": 8095
+    },
+    {
+      "elapsedMs": 1680203,
+      "rssKiB": 72740,
+      "descriptors": 19,
+      "cycles": 8396
+    },
+    {
+      "elapsedMs": 1740197,
+      "rssKiB": 72488,
+      "descriptors": 19,
+      "cycles": 8696
+    },
+    {
+      "elapsedMs": 1800194,
+      "rssKiB": 72716,
+      "descriptors": 19,
+      "cycles": 8996
+    },
+    {
+      "elapsedMs": 1860175,
+      "rssKiB": 72976,
+      "descriptors": 19,
+      "cycles": 9296
+    },
+    {
+      "elapsedMs": 1920116,
+      "rssKiB": 72572,
+      "descriptors": 19,
+      "cycles": 9596
+    },
+    {
+      "elapsedMs": 1980092,
+      "rssKiB": 72732,
+      "descriptors": 19,
+      "cycles": 9896
+    },
+    {
+      "elapsedMs": 2040058,
+      "rssKiB": 72716,
+      "descriptors": 19,
+      "cycles": 10196
+    },
+    {
+      "elapsedMs": 2100080,
+      "rssKiB": 72660,
+      "descriptors": 19,
+      "cycles": 10496
+    },
+    {
+      "elapsedMs": 2160168,
+      "rssKiB": 53152,
+      "descriptors": 19,
+      "cycles": 10794
+    },
+    {
+      "elapsedMs": 2220214,
+      "rssKiB": 55796,
+      "descriptors": 19,
+      "cycles": 11091
+    },
+    {
+      "elapsedMs": 2280193,
+      "rssKiB": 49672,
+      "descriptors": 19,
+      "cycles": 11389
+    },
+    {
+      "elapsedMs": 2340032,
+      "rssKiB": 58760,
+      "descriptors": 19,
+      "cycles": 11686
+    },
+    {
+      "elapsedMs": 2400078,
+      "rssKiB": 60692,
+      "descriptors": 19,
+      "cycles": 11983
+    },
+    {
+      "elapsedMs": 2460018,
+      "rssKiB": 59560,
+      "descriptors": 19,
+      "cycles": 12281
+    },
+    {
+      "elapsedMs": 2520010,
+      "rssKiB": 59804,
+      "descriptors": 19,
+      "cycles": 12580
+    },
+    {
+      "elapsedMs": 2580201,
+      "rssKiB": 59556,
+      "descriptors": 19,
+      "cycles": 12879
+    },
+    {
+      "elapsedMs": 2640066,
+      "rssKiB": 59476,
+      "descriptors": 19,
+      "cycles": 13178
+    },
+    {
+      "elapsedMs": 2700107,
+      "rssKiB": 59592,
+      "descriptors": 19,
+      "cycles": 13478
+    },
+    {
+      "elapsedMs": 2760114,
+      "rssKiB": 59964,
+      "descriptors": 19,
+      "cycles": 13778
+    },
+    {
+      "elapsedMs": 2820112,
+      "rssKiB": 59744,
+      "descriptors": 19,
+      "cycles": 14078
+    },
+    {
+      "elapsedMs": 2880014,
+      "rssKiB": 59600,
+      "descriptors": 19,
+      "cycles": 14377
+    },
+    {
+      "elapsedMs": 2940020,
+      "rssKiB": 59836,
+      "descriptors": 19,
+      "cycles": 14677
+    },
+    {
+      "elapsedMs": 3000042,
+      "rssKiB": 60044,
+      "descriptors": 19,
+      "cycles": 14977
+    },
+    {
+      "elapsedMs": 3060072,
+      "rssKiB": 59928,
+      "descriptors": 19,
+      "cycles": 15277
+    },
+    {
+      "elapsedMs": 3120127,
+      "rssKiB": 60468,
+      "descriptors": 19,
+      "cycles": 15577
+    },
+    {
+      "elapsedMs": 3180187,
+      "rssKiB": 60456,
+      "descriptors": 19,
+      "cycles": 15876
+    },
+    {
+      "elapsedMs": 3240017,
+      "rssKiB": 57068,
+      "descriptors": 19,
+      "cycles": 16173
+    },
+    {
+      "elapsedMs": 3300189,
+      "rssKiB": 57268,
+      "descriptors": 19,
+      "cycles": 16472
+    },
+    {
+      "elapsedMs": 3360183,
+      "rssKiB": 57048,
+      "descriptors": 19,
+      "cycles": 16771
+    },
+    {
+      "elapsedMs": 3420026,
+      "rssKiB": 57412,
+      "descriptors": 19,
+      "cycles": 17070
+    },
+    {
+      "elapsedMs": 3480046,
+      "rssKiB": 57468,
+      "descriptors": 19,
+      "cycles": 17370
+    },
+    {
+      "elapsedMs": 3540066,
+      "rssKiB": 57460,
+      "descriptors": 19,
+      "cycles": 17670
+    },
+    {
+      "elapsedMs": 3600101,
+      "rssKiB": 57576,
+      "descriptors": 19,
+      "cycles": 17970
+    },
+    {
+      "elapsedMs": 3660172,
+      "rssKiB": 57240,
+      "descriptors": 19,
+      "cycles": 18270
+    },
+    {
+      "elapsedMs": 3720036,
+      "rssKiB": 57100,
+      "descriptors": 19,
+      "cycles": 18569
+    },
+    {
+      "elapsedMs": 3780082,
+      "rssKiB": 56924,
+      "descriptors": 19,
+      "cycles": 18868
+    },
+    {
+      "elapsedMs": 3840150,
+      "rssKiB": 56784,
+      "descriptors": 19,
+      "cycles": 19168
+    },
+    {
+      "elapsedMs": 3900190,
+      "rssKiB": 57140,
+      "descriptors": 19,
+      "cycles": 19467
+    },
+    {
+      "elapsedMs": 3960174,
+      "rssKiB": 56848,
+      "descriptors": 19,
+      "cycles": 19767
+    },
+    {
+      "elapsedMs": 4020140,
+      "rssKiB": 57148,
+      "descriptors": 19,
+      "cycles": 20067
+    },
+    {
+      "elapsedMs": 4080095,
+      "rssKiB": 57464,
+      "descriptors": 19,
+      "cycles": 20367
+    },
+    {
+      "elapsedMs": 4140115,
+      "rssKiB": 57544,
+      "descriptors": 19,
+      "cycles": 20667
+    },
+    {
+      "elapsedMs": 4200099,
+      "rssKiB": 57560,
+      "descriptors": 19,
+      "cycles": 20967
+    },
+    {
+      "elapsedMs": 4260087,
+      "rssKiB": 57672,
+      "descriptors": 19,
+      "cycles": 21267
+    },
+    {
+      "elapsedMs": 4320083,
+      "rssKiB": 57920,
+      "descriptors": 19,
+      "cycles": 21567
+    },
+    {
+      "elapsedMs": 4380024,
+      "rssKiB": 57784,
+      "descriptors": 19,
+      "cycles": 21867
+    },
+    {
+      "elapsedMs": 4440179,
+      "rssKiB": 56188,
+      "descriptors": 19,
+      "cycles": 22168
+    },
+    {
+      "elapsedMs": 4500082,
+      "rssKiB": 56388,
+      "descriptors": 19,
+      "cycles": 22466
+    },
+    {
+      "elapsedMs": 4560169,
+      "rssKiB": 56564,
+      "descriptors": 19,
+      "cycles": 22766
+    },
+    {
+      "elapsedMs": 4620175,
+      "rssKiB": 56256,
+      "descriptors": 19,
+      "cycles": 23066
+    },
+    {
+      "elapsedMs": 4680136,
+      "rssKiB": 56536,
+      "descriptors": 19,
+      "cycles": 23366
+    },
+    {
+      "elapsedMs": 4740102,
+      "rssKiB": 56356,
+      "descriptors": 19,
+      "cycles": 23666
+    },
+    {
+      "elapsedMs": 4800049,
+      "rssKiB": 56240,
+      "descriptors": 19,
+      "cycles": 23966
+    },
+    {
+      "elapsedMs": 4860073,
+      "rssKiB": 55276,
+      "descriptors": 19,
+      "cycles": 24266
+    },
+    {
+      "elapsedMs": 4920174,
+      "rssKiB": 54456,
+      "descriptors": 19,
+      "cycles": 24566
+    },
+    {
+      "elapsedMs": 4980027,
+      "rssKiB": 54552,
+      "descriptors": 19,
+      "cycles": 24864
+    },
+    {
+      "elapsedMs": 5040059,
+      "rssKiB": 54616,
+      "descriptors": 19,
+      "cycles": 25164
+    },
+    {
+      "elapsedMs": 5100063,
+      "rssKiB": 54692,
+      "descriptors": 19,
+      "cycles": 25464
+    },
+    {
+      "elapsedMs": 5160026,
+      "rssKiB": 54692,
+      "descriptors": 19,
+      "cycles": 25764
+    },
+    {
+      "elapsedMs": 5220028,
+      "rssKiB": 55428,
+      "descriptors": 19,
+      "cycles": 26064
+    },
+    {
+      "elapsedMs": 5280079,
+      "rssKiB": 55060,
+      "descriptors": 19,
+      "cycles": 26364
+    },
+    {
+      "elapsedMs": 5340030,
+      "rssKiB": 55128,
+      "descriptors": 19,
+      "cycles": 26664
+    },
+    {
+      "elapsedMs": 5400197,
+      "rssKiB": 54988,
+      "descriptors": 19,
+      "cycles": 26965
+    },
+    {
+      "elapsedMs": 5460146,
+      "rssKiB": 55164,
+      "descriptors": 19,
+      "cycles": 27265
+    },
+    {
+      "elapsedMs": 5520123,
+      "rssKiB": 55244,
+      "descriptors": 19,
+      "cycles": 27565
+    },
+    {
+      "elapsedMs": 5580090,
+      "rssKiB": 55108,
+      "descriptors": 19,
+      "cycles": 27865
+    },
+    {
+      "elapsedMs": 5640063,
+      "rssKiB": 55388,
+      "descriptors": 19,
+      "cycles": 28165
+    },
+    {
+      "elapsedMs": 5700037,
+      "rssKiB": 55276,
+      "descriptors": 19,
+      "cycles": 28465
+    },
+    {
+      "elapsedMs": 5760019,
+      "rssKiB": 55472,
+      "descriptors": 19,
+      "cycles": 28765
+    },
+    {
+      "elapsedMs": 5820174,
+      "rssKiB": 55600,
+      "descriptors": 19,
+      "cycles": 29066
+    },
+    {
+      "elapsedMs": 5880181,
+      "rssKiB": 56008,
+      "descriptors": 19,
+      "cycles": 29366
+    },
+    {
+      "elapsedMs": 5940157,
+      "rssKiB": 55444,
+      "descriptors": 19,
+      "cycles": 29666
+    },
+    {
+      "elapsedMs": 6000106,
+      "rssKiB": 55492,
+      "descriptors": 19,
+      "cycles": 29966
+    },
+    {
+      "elapsedMs": 6060059,
+      "rssKiB": 55836,
+      "descriptors": 19,
+      "cycles": 30266
+    },
+    {
+      "elapsedMs": 6120109,
+      "rssKiB": 55996,
+      "descriptors": 19,
+      "cycles": 30566
+    },
+    {
+      "elapsedMs": 6180111,
+      "rssKiB": 55868,
+      "descriptors": 19,
+      "cycles": 30865
+    },
+    {
+      "elapsedMs": 6240165,
+      "rssKiB": 55956,
+      "descriptors": 19,
+      "cycles": 31165
+    },
+    {
+      "elapsedMs": 6300153,
+      "rssKiB": 55960,
+      "descriptors": 19,
+      "cycles": 31465
+    },
+    {
+      "elapsedMs": 6360106,
+      "rssKiB": 56124,
+      "descriptors": 19,
+      "cycles": 31765
+    },
+    {
+      "elapsedMs": 6420108,
+      "rssKiB": 56192,
+      "descriptors": 19,
+      "cycles": 32065
+    },
+    {
+      "elapsedMs": 6480119,
+      "rssKiB": 55944,
+      "descriptors": 19,
+      "cycles": 32365
+    },
+    {
+      "elapsedMs": 6540190,
+      "rssKiB": 55904,
+      "descriptors": 19,
+      "cycles": 32665
+    },
+    {
+      "elapsedMs": 6600187,
+      "rssKiB": 55876,
+      "descriptors": 19,
+      "cycles": 32965
+    },
+    {
+      "elapsedMs": 6660021,
+      "rssKiB": 55880,
+      "descriptors": 19,
+      "cycles": 33264
+    },
+    {
+      "elapsedMs": 6720014,
+      "rssKiB": 55868,
+      "descriptors": 19,
+      "cycles": 33564
+    },
+    {
+      "elapsedMs": 6780194,
+      "rssKiB": 56024,
+      "descriptors": 19,
+      "cycles": 33865
+    },
+    {
+      "elapsedMs": 6840125,
+      "rssKiB": 55664,
+      "descriptors": 19,
+      "cycles": 34165
+    },
+    {
+      "elapsedMs": 6900066,
+      "rssKiB": 55840,
+      "descriptors": 19,
+      "cycles": 34465
+    },
+    {
+      "elapsedMs": 6960031,
+      "rssKiB": 56032,
+      "descriptors": 19,
+      "cycles": 34765
+    },
+    {
+      "elapsedMs": 7020176,
+      "rssKiB": 55404,
+      "descriptors": 19,
+      "cycles": 35066
+    },
+    {
+      "elapsedMs": 7080113,
+      "rssKiB": 55504,
+      "descriptors": 19,
+      "cycles": 35366
+    },
+    {
+      "elapsedMs": 7140042,
+      "rssKiB": 55712,
+      "descriptors": 19,
+      "cycles": 35666
+    },
+    {
+      "elapsedMs": 7200174,
+      "rssKiB": 55860,
+      "descriptors": 19,
+      "cycles": 35966
+    }
+  ],
+  "errors": []
+}

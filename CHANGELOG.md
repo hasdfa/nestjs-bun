@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.1.0
 
 - Support an HTTP dispatch wrapper and bounded shutdown across Nest 11 and 12. Add optional graceful shutdown to Redis servers.
 - Add opt-in body parser selection, global not-found handling, strict trailing slashes, explicit HEAD precedence, JSON media types and static response headers.

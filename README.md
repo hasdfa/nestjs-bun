@@ -11,7 +11,7 @@ Native Bun HTTP and WebSocket adapters for NestJS 11 and 12, plus modules for Bu
 | Optional dependencies | `@nestjs/websockets` for `./ws`, `@nestjs/microservices` for `./microservices` |
 | Socket.IO peers | `@nestjs/websockets` and `@nestjs/platform-socket.io` matching Nest (`^11.0.1 || ^12.6.0`), `socket.io@^4.8.0`, `@socket.io/bun-engine@0.1.2` |
 
-## After 1.0 (unreleased)
+## New in 1.1.0
 
 - [HTTP lifecycle and installation](OPERATIONS.md) covers `wrapDispatch`, `await res.result()`, `beginDrain()`, `waitForDispatches()`, `drainTimeoutMs`, coordinating multiple ports and HTTP-only pnpm installation.
 - [Routing and responses](ROUTING.md) covers selective body parsing, global 404 handling, static assets, peer addresses, trailing slashes, HEAD, web responses and JSON content types.

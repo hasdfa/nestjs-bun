@@ -15,7 +15,11 @@ export class BunResponseWrapper {
   #raw?: BunRawResponse;
   #implicitJsonType = false;
 
-  constructor(private readonly method: string, private readonly source?: Request | AbortSignal) {}
+  constructor(
+    private readonly method: string,
+    private readonly source?: Request | AbortSignal,
+    private readonly defaultJsonType?: string,
+  ) {}
 
   private get signal() {
     return this.source instanceof Request ? this.source.signal : this.source;
@@ -126,13 +130,31 @@ export class BunResponseWrapper {
 
   json(body: unknown) {
     const type = this.getHeader('content-type');
-    if (type === undefined && !this.headersSent && this.canSendBody &&
+    if (type === undefined && this.defaultJsonType === undefined && !this.headersSent && this.canSendBody &&
       body !== undefined && typeof body !== 'symbol' && typeof body !== 'function') {
       this.#implicitJsonType = true;
       return this.finish(Response.json(body, { status: this.statusCode, headers: this.#headers }));
     }
-    if (!type) this.setHeader('content-type', jsonContentType);
+    if (!type) this.setHeader('content-type', this.defaultJsonType ?? jsonContentType);
     return this.commit(JSON.stringify(body));
+  }
+
+  webResponse(response: Response, statusCode = response.status) {
+    if (this.headersSent) return this;
+    if (response.bodyUsed || response.body?.locked) throw new TypeError('Response body is already used or locked');
+    this.status(statusCode);
+    for (const [name, value] of response.headers) {
+      if (name !== 'set-cookie') this.setHeader(name, value);
+    }
+    for (const cookie of response.headers.getSetCookie()) this.appendHeader('set-cookie', cookie);
+    if (statusCode === 204 || statusCode === 205) this.removeHeader('content-length').removeHeader('transfer-encoding');
+    if (!response.body) return this.end();
+    if (!this.canSendBody || this.signal?.aborted) {
+      void response.body.cancel().catch(() => undefined);
+      return this.end();
+    }
+    const signal = this.signal;
+    return this.commit(signal ? response.body.pipeThrough(new TransformStream(), { signal }) : response.body);
   }
 
   async file(file: StreamableFile) {

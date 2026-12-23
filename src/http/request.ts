@@ -17,6 +17,10 @@ class RequestSocket extends EventEmitter {
     request.signal.addEventListener('abort', () => this.emit('close'), { once: true });
   }
 
+  get remoteAddress() {
+    return this.server?.requestIP(this.request)?.address;
+  }
+
   get destroyed() {
     return this.request.signal.aborted;
   }

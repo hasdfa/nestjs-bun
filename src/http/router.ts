@@ -9,6 +9,7 @@ export type Next = (error?: unknown) => void;
 export type Handler = (req: BunRequestWrapper, res: BunResponseWrapper, next: Next) => unknown;
 type ErrorHandler = (error: unknown, req: BunRequestWrapper, res: BunResponseWrapper, next: Next) => unknown;
 type Layer = {
+  kind: 'route' | 'middleware';
   method?: string;
   order: number;
   fn: Handler;
@@ -23,13 +24,15 @@ export function stripTrailingSlash(path: string) {
   return path.length > 1 && path.endsWith('/') ? path.slice(0, -1) : path;
 }
 
-export function mountPath(path = '/') {
-  return stripTrailingSlash('/' + path.replace(/^\/+/, ''));
+export function mountPath(path = '/', strict = false) {
+  const mount = '/' + path.replace(/^\/+/, '');
+  return strict ? mount : stripTrailingSlash(mount);
 }
 
-export function requestPath(url: string) {
+export function requestPath(url: string, strict = false) {
   const query = url.indexOf('?');
-  return stripTrailingSlash(query === -1 ? url : url.slice(0, query));
+  const path = query === -1 ? url : url.slice(0, query);
+  return strict ? path : stripTrailingSlash(path);
 }
 
 // Nest platform-node's normalizePath, using the same converter and validation.
@@ -72,7 +75,11 @@ export class Router {
   notFound?: Handler;
   onError?: ErrorHandler;
 
-  constructor(readonly maxParamLength = 100) {
+  constructor(
+    readonly maxParamLength = 100,
+    readonly strictTrailingSlash = false,
+    private readonly preferExplicitHead = false,
+  ) {
     // AbstractHttpAdapter delegates verb methods to its router instance.
     for (const verb of registeredMethods) {
       Object.defineProperty(this, verb.toLowerCase(), {
@@ -109,10 +116,11 @@ export class Router {
   }
 
   add(kind: 'route' | 'middleware', method: string | undefined, path: string, exact: boolean, fn: Handler) {
-    const pattern = stripTrailingSlash(normalizePath(path.startsWith('/') ? path : '/' + path));
+    const normalized = normalizePath(path.startsWith('/') ? path : '/' + path);
+    const pattern = this.strictTrailingSlash && exact ? normalized : stripTrailingSlash(normalized);
     const tokens = parse(pattern).tokens;
     const literal = tokens.length === 1 && tokens[0].type === 'text' ? tokens[0].value : undefined;
-    const layer: Layer = { method, fn, order: this.order++ };
+    const layer: Layer = { kind, method, fn, order: this.order++ };
     if (kind === 'middleware') {
       if (literal === undefined) layer.matches = this.matcher(pattern, exact);
       else if (literal !== '/' || exact) {
@@ -153,8 +161,32 @@ export class Router {
   }
 
   dispatch(req: BunRequestWrapper, res: BunResponseWrapper) {
-    const path = requestPath(req.originalUrl);
-    const candidates = this.candidates(req.method, path);
+    const path = requestPath(req.originalUrl, this.strictTrailingSlash);
+    let candidates = this.candidates(req.method, path);
+    if (this.preferExplicitHead && req.method === 'HEAD') {
+      // A cached dynamic bucket may contain unrelated HEAD routes. Only defer GET
+      // when this path has an explicit handler. Middleware and ALL retain their order.
+      const lastHead = candidates.findLastIndex(layer => {
+        if (layer.kind !== 'route' || layer.method !== 'HEAD') return false;
+        if (!layer.matches) return true;
+        try {
+          const result = layer.matches(path, req.originalUrl);
+          return result !== false && result !== paramTooLong;
+        } catch {
+          return true; // Let dispatch report the decoding error after middleware.
+        }
+      });
+      if (lastHead > 0) {
+        const ordered: Layer[] = [];
+        const fallback: Layer[] = [];
+        for (let i = 0; i <= lastHead; i++) {
+          const layer = candidates[i];
+          if (layer.kind === 'route' && layer.method === 'GET') fallback.push(layer);
+          else ordered.push(layer);
+        }
+        candidates = ordered.concat(fallback, candidates.slice(lastHead + 1));
+      }
+    }
     return new Dispatch(this, req, res, path, candidates).run();
   }
 }

@@ -1,6 +1,6 @@
 import { BadRequestException, PayloadTooLargeException } from '@nestjs/common';
 import { parse } from 'node:querystring';
-import type { Handler } from './router.js';
+import { requestPath, type Handler } from './router.js';
 import { hasNativeFraming } from './request.js';
 
 export type ParserType = 'json' | 'urlencoded' | 'text';
@@ -44,6 +44,8 @@ export class BodyParser {
   private enabled = false;
   private rawBody = false;
 
+  constructor(private readonly shouldParse?: (method: string, path: string) => boolean) {}
+
   enable(rawBody: boolean) {
     this.enabled = true;
     this.rawBody = rawBody;
@@ -66,6 +68,7 @@ export class BodyParser {
     if (!type) return next();
     const settings = this.settings.get(type);
     if (!settings && !this.enabled) return next();
+    if (this.shouldParse && !this.shouldParse(req.method, requestPath(req.originalUrl, true))) return next();
     const limit = settings?.limit ?? defaultParserLimit;
     const contentLength = headers.get('content-length');
     const length = Number(contentLength);

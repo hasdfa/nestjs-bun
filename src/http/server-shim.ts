@@ -2,6 +2,8 @@ import { EventEmitter } from 'node:events';
 import { isIP } from 'node:net';
 import { Server as TlsServer } from 'node:tls';
 import type { NestApplicationOptions } from '@nestjs/common';
+import { Logger } from '@nestjs/common';
+import type { BunDispatch } from './bun-adapter.js';
 import { requireBun } from '../internal/runtime.js';
 import { originalUrl } from './request.js';
 import { requestPath } from './router.js';
@@ -12,6 +14,8 @@ export type BunServeOptions = Pick<Bun.Serve.HostnamePortServeOptions<unknown>,
   'tls' | 'http2' | 'http3' | 'reusePort' | 'idleTimeout' | 'maxRequestBodySize' | 'development'
 > & { unix?: string };
 
+export const beginDrain = Symbol('begin HTTP drain');
+export const trackDispatch = Symbol('track HTTP dispatch');
 export const hasUpgrades = Symbol('has WebSocket upgrades');
 export const registerFetch = Symbol('register fetch hook');
 export const intercept = Symbol('intercept request');
@@ -36,12 +40,16 @@ export class BunHttpServer extends EventEmitter {
   #tls?: BunServeOptions['tls'];
   private websocketOptions?: BunWsOptions;
   private readonly sockets = new Set<Bun.ServerWebSocket<BunUpgrade>>();
-  private stopping = false;
+  private drainStarted?: number;
+  private drainTimer?: ReturnType<typeof setTimeout>;
+  private closing?: Promise<void>;
+  private requests: { active: number; idle?: () => void } = { active: 0 };
 
   constructor(
     private readonly options: BunServeOptions,
     private readonly appOptions: NestApplicationOptions,
     private readonly fetch: (request: Request, server: Bun.Server<BunUpgrade>) => Response | Promise<Response> | undefined,
+    private readonly drainTimeoutMs?: number,
   ) {
     super();
     this.on('newListener', (event: string | symbol) => {
@@ -113,7 +121,7 @@ export class BunHttpServer extends EventEmitter {
         websocket: {
           ...websocketHandler(this.websocketOptions),
           open: socket => {
-            if (this.stopping) return socket.terminate();
+            if (this.draining) return socket.terminate();
             this.sockets.add(socket);
             websocket.open(socket);
           },
@@ -124,6 +132,7 @@ export class BunHttpServer extends EventEmitter {
         fetch: this.fetch,
       } as Bun.Serve.Options<BunUpgrade, never>);
       this.#unix = socket;
+      this.drainStarted = undefined;
     } catch (error) {
       this.emit('error', error);
       return this;
@@ -140,28 +149,79 @@ export class BunHttpServer extends EventEmitter {
     return { port: this.bun.port!, address, family: isIP(address) === 6 ? 'IPv6' : 'IPv4' };
   }
 
-  async close() {
+  get draining() { return this.drainStarted !== undefined; }
+
+  [beginDrain]() {
+    if (this.draining) return;
+    this.drainStarted = performance.now();
+    // Nest may spend the entire HTTP budget inside a shutdown hook.
+    if (this.bun && this.drainTimeoutMs !== undefined) {
+      this.drainTimer = setTimeout(() => {
+        void this.close().catch(error => Logger.error(error, 'BunHttpServer'));
+      }, this.drainTimeoutMs);
+    }
+  }
+
+  [trackDispatch](handle: BunDispatch, request: Request, server?: Bun.Server<unknown>) {
+    const requests = this.requests;
+    requests.active++;
+    const done = () => {
+      if (--requests.active === 0) requests.idle?.();
+    };
+    try {
+      const result = handle(request, server);
+      if (result instanceof Promise) return result.finally(done);
+      done();
+      return result;
+    } catch (error) {
+      done();
+      throw error;
+    }
+  }
+
+  close() {
+    if (this.closing) return this.closing;
     const server = this.bun;
-    if (!server) return;
-    this.stopping = true;
-    const force = this.appOptions.forceCloseConnections;
-    const stopped = server.stop(force);
-    // A listener can be stopped and rebound without disposing Nest's gateways.
-    if (!force && this.sockets.size) {
-      for (const socket of this.sockets) socket.close(1001, 'Going away');
-      const timer = setTimeout(() => {
-        for (const socket of this.sockets) socket.terminate();
-      }, 1_000);
-      try {
-        await stopped;
-      } finally {
-        clearTimeout(timer);
-      }
-    } else await stopped;
-    if (this.bun === server) {
-      this.stopping = false;
+    if (!server) return Promise.resolve();
+    this.drainStarted ??= performance.now();
+    clearTimeout(this.drainTimer);
+    this.closing = this.stop(server).then(() => {
+      this.closing = undefined;
       this.bun = undefined;
+      // Late completions must not decrement a rebound listener's counters.
+      this.requests = { active: 0 };
       this.emit('close');
+    }, error => {
+      this.closing = undefined;
+      throw error;
+    });
+    return this.closing;
+  }
+
+  private async stop(server: Bun.Server<BunUpgrade>) {
+    if (this.appOptions.forceCloseConnections) return server.stop(true);
+    const stopped = server.stop(false);
+    let socketsTimer: ReturnType<typeof setTimeout> | undefined;
+    let deadline: ReturnType<typeof setTimeout> | undefined;
+    try {
+      if (this.sockets.size) {
+        for (const socket of this.sockets) socket.close(1001, 'Going away');
+        socketsTimer = setTimeout(() => {
+          for (const socket of this.sockets) socket.terminate();
+        }, 1_000);
+      }
+      if (this.drainTimeoutMs === undefined) return await stopped;
+      const requests = this.requests;
+      const idle = requests.active ? new Promise<void>(resolve => { requests.idle = resolve; }) : undefined;
+      const remaining = Math.max(0, this.drainTimeoutMs - (performance.now() - this.drainStarted!));
+      const expired = new Promise<boolean>(resolve => { deadline = setTimeout(() => resolve(true), remaining); });
+      if (await Promise.race([Promise.all([stopped, idle]).then(() => false), expired])) {
+        Logger.warn(`HTTP shutdown timed out with ${requests.active} dispatches and ${server.pendingRequests} native requests pending`, 'BunHttpServer');
+        await server.stop(true);
+      }
+    } finally {
+      clearTimeout(socketsTimer);
+      clearTimeout(deadline);
     }
   }
 }

@@ -11,7 +11,7 @@ Native Bun HTTP and WebSocket adapters for NestJS 11 and 12, plus modules for Bu
 | Optional dependencies | `@nestjs/websockets` for `./ws`, `@nestjs/microservices` for `./microservices` |
 | Socket.IO peers | `@nestjs/websockets` and `@nestjs/platform-socket.io` matching Nest (`^11.0.1 || ^12.6.0`), `socket.io@^4.8.0`, `@socket.io/bun-engine@0.1.2` |
 
-## New in 1.1.0
+## New in 1.1
 
 - [HTTP lifecycle and installation](OPERATIONS.md) covers `wrapDispatch`, `await res.result()`, `beginDrain()`, `waitForDispatches()`, `drainTimeoutMs`, coordinating multiple ports and HTTP-only pnpm installation.
 - [Routing and responses](ROUTING.md) covers selective body parsing, global 404 handling, static assets, peer addresses, trailing slashes, HEAD, web responses and JSON content types.
@@ -534,6 +534,12 @@ void main();
 The release uses an ordered router inside one `Bun.serve` fetch handler. NestJS 10, Redis Cluster routing, Socket.IO long polling on the shared port, and multer storage engines are outside its scope.
 
 ## Benchmarks
+
+[Version 1.1.1 HTTP comparison and raw data](https://nestjs-bun-http-ff110d5.seemyslop.online/) · [Benchmark run](https://github.com/hasdfa/nestjs-bun/actions/runs/51373810885)
+
+The 1.1.1 code led `@tsgonest/platform-bun@0.20.0` in median throughput on all six HTTP workloads and won 24 of 30 paired rounds. The ValidationPipe gap was only 0.15%, effectively a tie. Each workload used a separate GitHub-hosted VM with Nest 12.6.3, Bun 1.5.0 and 128 HTTP/1.1 connections.
+
+### Version 1.1.0
 
 [Version 1.1.0 HTTP comparison](https://github.com/hasdfa/nestjs-bun/blob/main/bench/HTTP-1.1.0.md) · [Interactive charts](https://nestjs-bun-110-http-4596811.seemyslop.online)
 

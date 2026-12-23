@@ -1,6 +1,6 @@
 {
   "name": "nestjs-bun",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "Native Bun platform for NestJS",
   "type": "module",
   "license": "MIT",

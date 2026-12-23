@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.1.1
+
+- Cache route candidates for native GET requests and speed up routes with a single trailing parameter.
+- Reduce work when parsing request bodies, reading headers and query parameters, and creating JSON or text responses.
+- Add regression tests for middleware order, injected requests, body setter errors, and header changes during JSON serialization.
+
 ## 1.1.0
 
 - Support an HTTP dispatch wrapper and bounded shutdown across Nest 11 and 12. Add optional graceful shutdown to Redis servers.

@@ -349,6 +349,26 @@ test.skipIf(!sentinelUrl)('opted-in transports follow a promoted master while a 
   const options = { ...config, sentinelFailover: true };
   const server = new BunRedisServer(options);
   const wildcard = new BunRedisServer({ ...options, wildcards: true });
+  const draining = new BunRedisServer({ ...options, gracefulShutdown: true, gracePeriod: 45_000 });
+  const afterPromotion = new BunRedisServer({ ...options, gracefulShutdown: true });
+  const eventAccepted = Promise.withResolvers<void>();
+  const accepted = Promise.withResolvers<void>();
+  const finish = Promise.withResolvers<void>();
+  let drainCalls = 0;
+  let closed = false;
+  for (const transport of [draining, afterPromotion]) {
+    transport.setOnProcessingStartHook?.((_id, _context, run) => { void run(); });
+  }
+  afterPromotion.addHandler('drain-event', async () => {
+    eventAccepted.resolve();
+    await finish.promise;
+  }, true);
+  draining.addHandler('draining', async () => {
+    drainCalls++;
+    accepted.resolve();
+    await finish.promise;
+    return 'stale';
+  });
   const client = new BunRedisClient({ ...options, maxPendingRequests: 1 });
   const started = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
@@ -362,13 +382,20 @@ test.skipIf(!sentinelUrl)('opted-in transports follow a promoted master while a 
     return data;
   });
   wildcard.addHandler('wild.*', async (value: string) => value);
-  const transports = [server, wildcard, client];
+  const transports = [server, wildcard, client, afterPromotion];
   const states = transports.map(() => [] as string[]);
   const subscriptions = transports.map((transport, index) => transport.status.subscribe(state => states[index].push(state)));
   try {
     const original = oldApp.get<Bun.RedisClient>('nestjs-bun.redis:');
     await original.set('sentinel-failover', 'before');
-    await Promise.all([listen(server), listen(wildcard), client.connect()]);
+    await Promise.all([listen(server), listen(wildcard), listen(draining), listen(afterPromotion), client.connect()]);
+    const [oldPublisher] = draining.unwrap<[Bun.RedisClient]>();
+    await oldPublisher.publish('drain-event', JSON.stringify({ pattern: 'drain-event', data: 1 }));
+    await eventAccepted.promise;
+    const drainPublish = spyOn(oldPublisher, 'publish');
+    await oldPublisher.publish('draining', JSON.stringify({ pattern: 'draining', id: 'old', data: 1 }));
+    await accepted.promise;
+    const closing = draining.close().then(() => { closed = true; });
     const old = transports.map(transport => transport.unwrap<[Bun.RedisClient]>()[0]);
     const deferred = server.getHandlerByPattern('echo')!;
     const interrupted = lastValueFrom(client.send('echo', 'pending')).catch((error: unknown) => error);
@@ -388,10 +415,21 @@ test.skipIf(!sentinelUrl)('opted-in transports follow a promoted master while a 
       await freshApp.close();
     }
     await waitFor(async () => states.every(log => log.includes('disconnected') && log.at(-1) === 'connected'));
+    await waitFor(async () => !oldPublisher.connected);
+    let eventClosed = false;
+    const eventClosing = afterPromotion.close().then(() => { eventClosed = true; });
+    await Bun.sleep(20);
+    expect(eventClosed).toBe(false);
+    expect(closed).toBe(false);
+    finish.resolve();
+    await Promise.all([closing, eventClosing]);
+    expect(drainCalls).toBe(1);
+    expect(drainPublish).toHaveBeenCalledTimes(1);
+    drainPublish.mockRestore();
     expect(await interrupted).toMatchObject({ message: 'Redis client disconnected during request' });
     release.resolve();
     for (const previous of old) expect(previous.connected).toBe(false);
-    for (const transport of transports) {
+    for (const transport of [server, wildcard, client]) {
       const [publisher] = transport.unwrap<[Bun.RedisClient]>();
       expect((await publisher.send('ROLE', []) as unknown[])[0]).toBe('master');
     }
@@ -401,6 +439,8 @@ test.skipIf(!sentinelUrl)('opted-in transports follow a promoted master while a 
     expect(calls).toEqual(['pending', 'fresh']);
   } finally {
     release.resolve();
+    finish.resolve();
+    await draining.close();
     for (const subscription of subscriptions) subscription.unsubscribe();
     await Promise.all(transports.map(transport => transport.close()));
     await oldApp.close();

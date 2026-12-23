@@ -1,21 +1,60 @@
-import { EMPTY, isObservable, takeUntil } from 'rxjs';
+import { EMPTY, finalize, isObservable, takeUntil } from 'rxjs';
+import type { Observable } from 'rxjs';
 import { EventEmitter } from 'node:events';
+import { Logger } from '@nestjs/common';
 import { RedisContext, Server, Transport } from '@nestjs/microservices';
 import type { IncomingEvent, IncomingRequest, RedisEvents, WritePacket } from '@nestjs/microservices';
+import { HandlerDrain } from '../internal/handler-drain.js';
 import { requireBun } from '../internal/runtime.js';
 import { RedisSession, parsePacket, replyChannel } from './connection.js';
 import type { BunRedisTransportOptions, ConnectionStatus, RedisLinks } from './connection.js';
+
+type Publish = (reply: WritePacket) => Promise<unknown> | void;
+
+// Nest 11.0 loses values emitted during an awaited publish. Fold completion into
+// the last queued reply, just like Nest, but keep the publisher alive until it settles.
+function sendTracked(stream: Observable<unknown>, publish: Publish) {
+  const done = Promise.withResolvers<void>();
+  let queue = Promise.resolve();
+  let pending: WritePacket | undefined;
+  const enqueue = (packet: WritePacket) => {
+    pending = packet;
+    queue = queue.then(async () => {
+      if (pending === packet) pending = undefined;
+      await publish(packet);
+    });
+  };
+  const complete = () => {
+    if (pending) pending.isDisposed = true;
+    else enqueue({ isDisposed: true });
+    done.resolve(queue);
+  };
+  stream.subscribe({
+    next: response => enqueue({ response }),
+    error: (err: unknown) => { enqueue({ err }); complete(); },
+    complete,
+  });
+  return done.promise;
+}
 
 export class BunRedisServer extends Server<RedisEvents, ConnectionStatus> {
   transportId = Transport.REDIS;
   private readonly events = new EventEmitter();
   private session?: RedisSession;
+  private closing?: Promise<void>;
+  private drain?: HandlerDrain;
+  private readonly completions = new WeakMap<RedisContext, { start: () => void; eventEnd?: () => void }>();
+  private readonly gracePeriod: number;
 
   private get links() { return this.session?.links; }
 
   constructor(private readonly options: BunRedisTransportOptions = {}) {
     super();
     requireBun('BunRedisServer');
+    this.gracePeriod = options.gracePeriod ?? 10_000;
+    if (!Number.isInteger(this.gracePeriod) || this.gracePeriod < 0 || this.gracePeriod > 2_147_483_647) {
+      throw new RangeError('gracePeriod must be an integer from 0 to 2147483647');
+    }
     this.initializeSerializer(options);
     this.initializeDeserializer(options);
   }
@@ -35,13 +74,28 @@ export class BunRedisServer extends Server<RedisEvents, ConnectionStatus> {
     // Both Nest 11 and 12 subscribe internally, including event handlers.
     return Object.assign(async (data: unknown, context?: unknown) => {
       if (this.links !== links) return EMPTY;
-      const result: unknown = await handler(data, context);
-      return isObservable(result) ? result.pipe(takeUntil(links.shutdown)) : result;
+      const completion = context instanceof RedisContext ? this.completions.get(context) : undefined;
+      completion?.start();
+      const finish = completion?.eventEnd;
+      try {
+        const result: unknown = await handler(data, context);
+        if (!isObservable(result)) {
+          finish?.();
+          return result;
+        }
+        const stream = result.pipe(takeUntil(links.shutdown));
+        return finish ? stream.pipe(finalize(finish)) : stream;
+      } catch (error) {
+        finish?.();
+        throw error;
+      }
     }, handler);
   }
 
   async listen(callback: (error?: unknown) => void) {
     try {
+      if (this.closing) throw new Error('Redis server is closing');
+      if (!this.session && this.options.gracefulShutdown && this.gracePeriod) this.drain = new HandlerDrain();
       this.session ??= new RedisSession(this.options,
         (event, client) => this.events.emit(event, client),
         value => this._status$.next(value),
@@ -51,7 +105,7 @@ export class BunRedisServer extends Server<RedisEvents, ConnectionStatus> {
         if (this.session === session) await this.close();
         throw error;
       });
-      if (this.session !== session || !this.links?.connected) throw new Error('Redis server is disconnected');
+      if (this.closing || this.session !== session || !this.links?.connected) throw new Error('Redis server is disconnected');
     } catch (error) {
       callback(error);
       return;
@@ -60,15 +114,31 @@ export class BunRedisServer extends Server<RedisEvents, ConnectionStatus> {
   }
 
   private async subscribe(links: RedisLinks) {
+    if (this.closing) throw new Error('Redis server is closing');
+    const drain = this.drain;
+    const dispatch = (pattern: string, content: string, concrete?: string) => {
+      if (!drain) return this.handleMessage(links, pattern, content, concrete);
+      return drain.run(() => this.handleMessage(links, pattern, content, concrete), error => this.logger.error(error));
+    };
     await Promise.all([...this.getHandlers().keys()].map(channel =>
       this.options.wildcards === true
-        ? links.pubSub.psubscribe(channel, (content, concrete, pattern) => this.handleMessage(links, pattern, content, concrete))
-        : links.pubSub.subscribe(channel, content => this.handleMessage(links, channel, content))));
+        ? links.pubSub.psubscribe(channel, (content, concrete, pattern) => dispatch(pattern, content, concrete))
+        : links.pubSub.subscribe(channel, content => dispatch(channel, content))));
   }
 
   async close() {
+    if (this.closing) return this.closing;
+    if (!this.drain) return this.disconnect();
+    this.closing = this.drain.drain(new Logger(BunRedisServer.name), this.gracePeriod)
+      .then(() => this.disconnect())
+      .finally(() => { this.closing = undefined; });
+    return this.closing;
+  }
+
+  private async disconnect() {
     const session = this.session;
     this.session = undefined;
+    this.drain = undefined;
     if (!session) return;
     await session.close();
     if (!this.session) this._status$.next('disconnected');
@@ -83,7 +153,8 @@ export class BunRedisServer extends Server<RedisEvents, ConnectionStatus> {
     const channel = concreteChannel ?? subscription;
     if (this.links !== links) return;
     const context = new RedisContext([channel, packet.metadata]);
-    if (!('id' in packet) || packet.id === undefined) return this.handleEvent(subscription, packet, context);
+    const event = () => this.track(links, context, true, () => this.handleEvent(subscription, packet, context));
+    if (!('id' in packet) || packet.id === undefined) return event();
     if (typeof packet.id !== 'string') return;
 
     const matched = channel !== subscription;
@@ -107,24 +178,96 @@ export class BunRedisServer extends Server<RedisEvents, ConnectionStatus> {
     if (matched) {
       const exact = this.getHandlers().get(channel);
       if (exact && !exact.isEventHandler) {
-        if (handler.isEventHandler) return this.handleEvent(subscription, packet, context);
+        if (handler.isEventHandler) return event();
         return;
       }
     }
     const produce = async () => this.transformToObservable(await handler(packet.data, context));
-    if (this.handleRequest) return this.handleRequest(context, produce, publish);
+    return this.track(links, context, false, finish => this.dispatchRequest(context, produce, publish, finish));
+  }
 
-    // Nest 11's Redis publisher runs the end hook for each reply.
-    const run = async () => {
-      this.send(await produce(), async reply => {
-        this.onProcessingEndHook?.(this.transportId, context);
-        // Nest 11's reply queue does not catch rejected publishes.
+  private async track(
+    links: RedisLinks,
+    context: RedisContext,
+    event: boolean,
+    dispatch: (finish?: () => void) => Promise<unknown>,
+  ) {
+    if (!this.drain) return dispatch();
+    // Retirement discards deferred hooks. Once a handler starts, its promise
+    // must finish even when Sentinel replaces the links before close().
+    const done = Promise.withResolvers<void>();
+    const shutdown = links.shutdown.subscribe(done.resolve);
+    let started = false;
+    this.completions.set(context, {
+      start: () => { started = true; shutdown.unsubscribe(); },
+      eventEnd: event ? done.resolve : undefined,
+    });
+    try {
+      await dispatch(done.resolve);
+      await done.promise;
+    } catch (error) {
+      // A hook can throw after launching a detached continuation.
+      if (started) await done.promise;
+      throw error;
+    } finally {
+      this.completions.delete(context);
+      shutdown.unsubscribe();
+    }
+  }
+
+  private async dispatchRequest(
+    context: RedisContext,
+    produce: () => Promise<Observable<unknown>>,
+    publish: Publish,
+    finish?: () => void,
+  ) {
+    if (this.handleRequest) {
+      if (!finish) return this.handleRequest(context, produce, publish);
+      let rejected = false;
+      let fallback = false;
+      const tracked = () => produce().catch(error => {
+        rejected = true;
+        throw error;
+      });
+      const respond = async (reply: WritePacket) => {
         try {
           await publish(reply);
+          if (reply.isDisposed) finish();
         } catch (error) {
-          this.logger.error(error);
+          // Nest 12 queues one fallback if the final publish fails.
+          if (reply.isDisposed) {
+            if (fallback) finish();
+            fallback = true;
+          }
+          throw error;
         }
-      });
+      };
+      try {
+        await this.handleRequest(context, tracked, respond);
+      } catch (error) {
+        // Nest queues an error response before propagating a rejected handler.
+        if (!rejected || !this.shouldAnswerRejectedRequest(error)) throw error;
+        this.logger.error(error);
+      }
+      return;
+    }
+
+    const respond = async (reply: WritePacket) => {
+      try {
+        this.onProcessingEndHook?.(this.transportId, context);
+        await publish(reply);
+      } catch (error) {
+        this.logger.error(error);
+      }
+    };
+    const run = async () => {
+      try {
+        const stream = await produce();
+        if (finish) await sendTracked(stream, respond);
+        else this.send(stream, respond);
+      } finally {
+        finish?.();
+      }
     };
     return this.onProcessingStartHook ? this.onProcessingStartHook(this.transportId, context, run) : run();
   }

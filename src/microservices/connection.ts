@@ -12,6 +12,10 @@ export type BunRedisTransportOptions = BunRedisConnectionOptions &
     maxPendingRequests?: number;
     /** Follow Sentinel master changes after startup. Requires sentinel. Off by default. */
     sentinelFailover?: boolean;
+    /** Let accepted server requests and events finish before disconnecting. Off by default. */
+    gracefulShutdown?: boolean;
+    /** Time limit in ms for graceful server shutdown. Defaults to 10 seconds. */
+    gracePeriod?: number;
     wildcards?: boolean;
     maxWildcardChannelLength?: number;
   };

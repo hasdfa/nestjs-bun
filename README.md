@@ -11,6 +11,13 @@ Native Bun HTTP and WebSocket adapters for NestJS 11 and 12, plus modules for Bu
 | Optional dependencies | `@nestjs/websockets` for `./ws`, `@nestjs/microservices` for `./microservices` |
 | Socket.IO peers | `@nestjs/websockets` and `@nestjs/platform-socket.io` matching Nest (`^11.0.1 || ^12.6.0`), `socket.io@^4.8.0`, `@socket.io/bun-engine@0.1.2` |
 
+## After 1.0 (unreleased)
+
+- [HTTP lifecycle and installation](OPERATIONS.md) covers `wrapDispatch`, `await res.result()`, `beginDrain()`, `drainTimeoutMs`, coordinating multiple ports and the pnpm workaround for GitHub Packages.
+- [Routing and responses](ROUTING.md) covers selective body parsing, global 404 handling, static assets, peer addresses, trailing slashes, HEAD, web responses and JSON content types.
+- [Redis RPC shutdown](RPC.md) describes how to let accepted requests and events finish before disconnecting.
+- [Workers and PostgreSQL](DATA.md) covers `@Interval(ms)`, shutdown order, SQL errors, result keys and time zones.
+
 ## Package names
 
 GitHub Packages distributes `@hasdfa/nestjs-bun`. The public npm package is [`nestjs-bun`](https://www.npmjs.com/package/nestjs-bun). Check the version available in your registry before upgrading. Use one package throughout the application. The examples below use GitHub Packages. For the public package, replace `@hasdfa/nestjs-bun` with `nestjs-bun` in commands and imports, including subpaths, and skip the GitHub configuration.

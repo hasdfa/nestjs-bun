@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Support an HTTP dispatch wrapper and bounded shutdown across Nest 11 and 12. Add optional graceful shutdown to Redis servers.
+- Add opt-in body parser selection, global not-found handling, strict trailing slashes, explicit HEAD precedence, JSON media types and static response headers.
+- Expose the socket peer address and preserve native web responses in direct adapter replies.
+- Add non-overlapping interval jobs and application migration examples for PostgreSQL.
+- Exercise HTTP-only pnpm consumers, mixed listeners, multi-port shutdown and background handlers using shared connections.
+
 ## 1.0.0
 
 - Stabilize the documented HTTP/1, WebSocket, multipart, SQL, Redis, microservice, cron and testing APIs for Nest 11 and 12. See [migration from 0.3](MIGRATION.md).

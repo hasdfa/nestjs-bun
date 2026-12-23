@@ -1,6 +1,6 @@
 # HTTP routing and migration
 
-The examples use the public `nestjs-bun` package. For GitHub Packages, use `@hasdfa/nestjs-bun` throughout. Configure the adapter before starting Nest.
+Configure the adapter before starting Nest.
 
 ## Keep selected bodies unread
 

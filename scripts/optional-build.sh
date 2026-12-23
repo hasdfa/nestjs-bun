@@ -7,17 +7,15 @@ cd "$work"
 cat > entry.ts <<'TS'
 if (process.env.HTTP_BUILD !== 'excluded' && process.argv[2] === 'on') await import('./http');
 TS
-for package in nestjs-bun @hasdfa/nestjs-bun; do
-  cat > http.ts <<TS
-import { BunAdapter } from '$package';
-import { inject } from '$package/testing';
+cat > http.ts <<'TS'
+import { BunAdapter } from 'nestjs-bun';
+import { inject } from 'nestjs-bun/testing';
 console.log(new BunAdapter().getType(), typeof inject);
 TS
-  bun build entry.ts --target=bun --format=esm --external "$package" \
-    --define 'process.env.HTTP_BUILD="excluded"' --minify-syntax --outfile=excluded.js
-  if grep -q 'nestjs-bun' excluded.js; then
-    echo 'Unexpected external import in HTTP-free bundle' >&2
-    exit 1
-  fi
-  bun excluded.js on
-done
+bun build entry.ts --target=bun --format=esm --external nestjs-bun \
+  --define 'process.env.HTTP_BUILD="excluded"' --minify-syntax --outfile=excluded.js
+if grep -q 'nestjs-bun' excluded.js; then
+  echo 'Unexpected external import in HTTP-free bundle' >&2
+  exit 1
+fi
+bun excluded.js on

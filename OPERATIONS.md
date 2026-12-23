@@ -72,20 +72,6 @@ Keep Bun's native Request, Response and Headers in shared processes. For example
 
 ## HTTP-only pnpm projects
 
-Use the public `nestjs-bun` package for the simplest installation. Keep `@nestjs/common` and `@nestjs/core` on matching versions. Install `reflect-metadata`, `rxjs` and TypeScript's `@types/bun` explicitly. The HTTP adapter does not require the other transports.
+Install `nestjs-bun` from npm. Keep `@nestjs/common` and `@nestjs/core` on matching versions. Install `reflect-metadata`, `rxjs` and TypeScript's `@types/bun` explicitly. The HTTP adapter does not require the other transports.
 
-GitHub Packages served 1.0.0 without the optional peer metadata present in its archive and public npm metadata. pnpm 10.30.0 can consequently install Nest 12 Socket.IO alongside Nest 11 or report missing peers. For the scoped distribution, add the following to `pnpm-workspace.yaml` before resolving the dependency. If upgrading an affected lockfile, refresh the resolution and check the diff before committing it. A frozen install reuses the recorded resolution.
-
-```yaml
-packageExtensions:
-  '@hasdfa/nestjs-bun@1':
-    peerDependenciesMeta:
-      '@types/bun': { optional: true }
-      '@nestjs/websockets': { optional: true }
-      '@nestjs/microservices': { optional: true }
-      '@nestjs/platform-socket.io': { optional: true }
-      '@socket.io/bun-engine': { optional: true }
-      socket.io: { optional: true }
-```
-
-Check `pnpm why @nestjs/platform-socket.io` and the lockfile. For a project using those transports, install the matching peers explicitly. The CI smoke test installs the built tarball with automatic peers enabled and disabled, then repeats each install with a frozen lockfile. It does not depend on registry credentials.
+The CI smoke test installs the built tarball with automatic peers enabled and disabled, then repeats each install with a frozen lockfile. It does not depend on registry credentials.

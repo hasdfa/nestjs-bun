@@ -22,7 +22,7 @@
 - Bound native WebSocket work per client, disconnect overloaded clients, drain sockets during graceful shutdown and reject Socket.IO timer overflow.
 - Restore Redis subscriptions across reconnects, limit pending RPCs, time out idle requests and tear down streaming replies on shutdown.
 - Reject duplicate Redis connections and drain active cron, notification and Redis module handlers before closing connections.
-- Test Bun 1.5.0 and the scoped GitHub Packages tarball in CI.
+- Test Bun 1.5.0 and the scoped package archive in CI.
 
 ## 0.2.0
 

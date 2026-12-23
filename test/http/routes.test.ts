@@ -93,9 +93,9 @@ test('native GET cache tracks registrations and still matches overlapping routes
   adapter.registerParserMiddleware();
   adapter.get('/team/:name', (req, res, next) => {
     res.setHeader('x-team', String(req.params.name));
-    next();
+    next?.();
   });
-  adapter.get('/team/all', (_req, _res, next) => next());
+  adapter.get('/team/all', (_req, _res, next) => next?.());
   const server = adapter.listen(0, '127.0.0.1');
   try {
     const url = new URL('/team/all', server.bun!.url);

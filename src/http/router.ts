@@ -237,11 +237,11 @@ class Dispatch {
   ) {}
 
   run() {
-    this.advance();
+    this.resume();
     return this.res.result();
   }
 
-  private fail(error: unknown) {
+  fail(error: unknown) {
     const { req, res } = this;
     if (res.headersSent) return;
     const fallback = () => { if (!res.headersSent) res.status(500).end(); };
@@ -254,7 +254,7 @@ class Dispatch {
     }
   }
 
-  private advance(error?: unknown) {
+  resume(error?: unknown) {
     const { res, candidates } = this;
     if (res.headersSent) return;
     if (error != null) return this.fail(error);
@@ -263,19 +263,11 @@ class Dispatch {
       if (layer.kind === 'parser') {
         this.req.params = undefined;
         try {
-          const pending = layer.parser.parse(this.req);
-          if (!pending) {
-            if (res.headersSent) return;
-            continue;
-          }
-          this.reject ??= this.fail.bind(this);
-          void pending.then(() => {
-            try { this.advance(); } catch (cause) { this.fail(cause); }
-          }, this.reject);
+          if (layer.parser.start(this.req, this) || res.headersSent) return;
         } catch (cause) {
-          this.fail(cause);
+          return this.fail(cause);
         }
-        return;
+        continue;
       }
       let params: Params | false | typeof paramTooLong;
       try {
@@ -305,7 +297,7 @@ class Dispatch {
       const result = fn(this.req, this.res, error => {
         if (continued) return;
         continued = true;
-        this.advance(error);
+        this.resume(error);
       });
       if (result instanceof Promise) {
         this.reject ??= this.fail.bind(this);

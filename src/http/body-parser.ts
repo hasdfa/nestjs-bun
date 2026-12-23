@@ -5,6 +5,7 @@ import { hasNativeFraming, type BunRequestWrapper } from './request.js';
 
 export type ParserType = 'json' | 'urlencoded' | 'text';
 export type ParserOptions = { limit?: number };
+type ParseContinuation = { resume(): void; fail(error: unknown): void };
 type Settings = { rawBody: boolean; limit: number };
 const defaultParserLimit = 1024 * 1024;
 const decoder = new TextDecoder();
@@ -58,18 +59,18 @@ export class BodyParser {
     this.settings.set(type, { rawBody, limit });
   }
 
-  parse(req: BunRequestWrapper): Promise<void> | undefined {
+  start(req: BunRequestWrapper, dispatch: ParseContinuation): boolean {
     // Bun.serve discards GET and HEAD bodies, and reading request headers is costly.
-    if ((req.method === 'GET' || req.method === 'HEAD') && req[hasNativeFraming]) return;
+    if ((req.method === 'GET' || req.method === 'HEAD') && req[hasNativeFraming]) return false;
     const native = req.native;
     const headers = native.headers;
     const contentType = headers.get('content-type');
-    if (!contentType || native.bodyUsed) return;
+    if (!contentType || native.bodyUsed) return false;
     const type = parserType(contentType);
-    if (!type) return;
+    if (!type) return false;
     const settings = this.settings.get(type);
-    if (!settings && !this.enabled) return;
-    if (this.shouldParse && !this.shouldParse(req.method, requestPath(req.originalUrl, true))) return;
+    if (!settings && !this.enabled) return false;
+    if (this.shouldParse && !this.shouldParse(req.method, requestPath(req.originalUrl, true))) return false;
     const limit = settings?.limit ?? defaultParserLimit;
     const contentLength = headers.get('content-length');
     const length = Number(contentLength);
@@ -79,26 +80,35 @@ export class BodyParser {
       && !headers.has('transfer-encoding');
     const raw = settings?.rawBody ?? this.rawBody;
     if (fixed && type === 'json' && !raw) {
-      return native.json().then(body => { req.body = body; }, error => {
-        throw new BadRequestException(error instanceof SyntaxError ? 'Invalid request body' : 'Could not read request body');
-      });
+      void native.json().then(body => {
+        try {
+          req.body = body;
+          dispatch.resume();
+        } catch (error) {
+          dispatch.fail(error);
+        }
+      }, error => dispatch.fail(new BadRequestException(error instanceof SyntaxError
+        ? 'Invalid request body' : 'Could not read request body')));
+      return true;
     }
     const body = fixed ? null : native.body;
-    if (!fixed && !body) return;
+    if (!fixed && !body) return false;
     const bytes = body ? readBody(body, limit) : native.bytes();
-    return bytes.then(bytes => {
-      const text = decoder.decode(bytes);
+    void bytes.then(bytes => {
       try {
-        req.body = type === 'json' ? JSON.parse(text) : type === 'urlencoded' ? parse(text) : text;
-      } catch {
-        throw new BadRequestException('Invalid request body');
+        const text = decoder.decode(bytes);
+        try {
+          req.body = type === 'json' ? JSON.parse(text) : type === 'urlencoded' ? parse(text) : text;
+        } catch {
+          return dispatch.fail(new BadRequestException('Invalid request body'));
+        }
+        if (raw) req.rawBody = Buffer.isBuffer(bytes) ? bytes : Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+        dispatch.resume();
+      } catch (error) {
+        dispatch.fail(error);
       }
-      if (raw) {
-        req.rawBody = Buffer.isBuffer(bytes) ? bytes : Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-      }
-    }, cause => {
-      if (cause instanceof PayloadTooLargeException) throw cause;
-      throw new BadRequestException('Could not read request body');
-    });
+    }, cause => dispatch.fail(cause instanceof PayloadTooLargeException
+      ? cause : new BadRequestException('Could not read request body')));
+    return true;
   }
 }

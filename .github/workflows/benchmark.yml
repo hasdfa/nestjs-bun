@@ -1,0 +1,53 @@
+name: HTTP comparison
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: [text, json, params, post, validated, chain]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.5.0'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.21.0'
+      - name: Install the pinned fixture and load generator
+        run: |
+          bun install --frozen-lockfile
+          for vendor in tsgonest nathapp zaki; do
+            bun install --frozen-lockfile --omit peer --ignore-scripts --cwd "bench/prior-art/$vendor"
+          done
+          mkdir -p .tmp/bin
+          curl -fsSL https://github.com/hatoo/oha/releases/download/v1.17.0/oha-linux-amd64 -o .tmp/bin/oha
+          echo '85c6eb98066b8c8bd513b2dd96fafd8f9863249ea653606bae1ca2e3a75c43d2  .tmp/bin/oha' | sha256sum --check
+          chmod +x .tmp/bin/oha
+      - name: Verify the build against the published npm archive
+        run: |
+          version=$(bun -p 'require("./package.json").version')
+          curl -fsSL "https://registry.npmjs.org/nestjs-bun/-/nestjs-bun-$version.tgz" -o .tmp/release.tgz
+          tar -xzf .tmp/release.tgz -C .tmp package/dist
+          bun run build
+          diff -qr dist .tmp/package/dist
+      - run: bun bench/run.ts
+        env:
+          BENCH_HTTP_SCENARIO: ${{ matrix.scenario }}
+          OHA: .tmp/bin/oha
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: http-${{ matrix.scenario }}
+          path: bench/results/http/${{ matrix.scenario }}/*.json
+          if-no-files-found: error

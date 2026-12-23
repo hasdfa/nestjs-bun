@@ -31,9 +31,14 @@ const fixture = resolve(root, 'bench/dist/bootstrap.js');
 const nativeDist = resolve(root, process.env.PLATFORM_BUN_NATIVE_DIST ?? 'bench/.artifacts/native');
 const quick = process.argv.includes('--quick');
 const soak = process.argv.includes('--soak');
-const rounds = quick || soak ? 1 : 7;
-const warmup = quick ? 1 : 5;
-const measure = quick ? 1 : soak ? 60 : 10;
+const httpScenario = process.env.BENCH_HTTP_SCENARIO;
+const httpCases = ['text', 'json', 'params', 'post', 'validated', 'chain'] as const;
+if (httpScenario && (quick || soak || !httpCases.some(name => name === httpScenario))) {
+  throw new Error('Expected a standalone HTTP scenario: ' + httpCases.join(', '));
+}
+const rounds = httpScenario ? 5 : quick || soak ? 1 : 7;
+const warmup = httpScenario ? 3 : quick ? 1 : 5;
+const measure = httpScenario ? 6 : quick ? 1 : soak ? 60 : 10;
 const processes = new Set<Child>();
 const activeEnvs = ['PLATFORM_BUN_TEST_POSTGRES', 'PLATFORM_BUN_TEST_REDIS'];
 const env = { ...process.env, NODE_ENV: 'production', PLATFORM_BUN_NATIVE_DIST: nativeDist };
@@ -93,11 +98,11 @@ const allowed = affinity.split(',').flatMap(range => {
   const [first, last] = range.split('-').map(Number);
   return Array.from({ length: (last ?? first) - first + 1 }, (_, idx) => first + idx);
 });
-const fullServerCores = 2;
-const fullGeneratorCores = 4;
+const fullServerCores = httpScenario ? 1 : 2;
+const fullGeneratorCores = httpScenario ? 3 : 4;
 if (allowed.length < (quick ? 2 : fullServerCores + fullGeneratorCores)) throw new Error(quick
   ? 'Quick benchmark requires two affinity CPUs'
-  : 'Full benchmark requires six affinity CPUs');
+  : `Benchmark requires ${fullServerCores + fullGeneratorCores} affinity CPUs`);
 const serverCores = allowed.slice(0, Math.min(fullServerCores, allowed.length - 1));
 const generatorCores = allowed.slice(serverCores.length, serverCores.length + fullGeneratorCores);
 const fullConnections = 128;
@@ -124,12 +129,18 @@ function targets(): Task[] {
     ...['Express', 'Fastify', 'platform-node'].map(adapter => ({ runtime: 'Node' as const, adapter })),
     { runtime: 'Bun', adapter: 'raw', driver: 'Bun.serve' },
     ...['Express', 'Fastify', 'nestjs-bun'].map(adapter => ({ runtime: 'Bun' as const, adapter })),
-    { runtime: 'Bun', adapter: 'tsgonest', package: '@tsgonest/platform-bun@0.19.0' },
+    { runtime: 'Bun', adapter: 'tsgonest', package: '@tsgonest/platform-bun@0.20.0' },
     { runtime: 'Bun', adapter: 'nathapp', package: '@nathapp/nestjs-platform-bun@0.1.1' },
     { runtime: 'Bun', adapter: 'zaki', package: 'nestjs-platform-bun@0.1.0' },
   ];
   const work: Task[] = [];
-  for (const scenario of ['text', 'json', 'params', 'post', 'validated', 'chain'] as const) {
+  for (const scenario of httpCases) {
+    if (httpScenario) {
+      if (scenario === httpScenario) {
+        for (const target of http) if (target.adapter !== 'raw') work.push({ scenario, target });
+      }
+      continue;
+    }
     for (const target of http) work.push({ scenario, target });
     if (native && (scenario === 'text' || scenario === 'json' || scenario === 'params')) {
       work.push({ scenario, target: { runtime: 'Bun', adapter: 'nestjs-bun/no-parser' } });
@@ -302,7 +313,7 @@ function fanout(server: URL, target: Target, warmup: number, duration: number, c
 }
 
 function validity(data: OhaResult, expected: number, status: number, seconds: number) {
-  if (soak && (!(data.summary.total >= seconds) || !(data.summary.requestsPerSec > 0) ||
+  if ((soak || httpScenario) && (!(data.summary.total >= seconds) || !(data.summary.requestsPerSec > 0) ||
     !Number.isFinite(data.metrics.latency_ms.p50) || !Number.isFinite(data.metrics.latency_ms.p99))) {
     return 'Incomplete HTTP load result';
   }
@@ -310,6 +321,32 @@ function validity(data: OhaResult, expected: number, status: number, seconds: nu
   const badStatuses = Object.entries(data.statusCodeDistribution).filter(([code, count]) => +code !== expected && count > 0);
   if (status || errors.length || badStatuses.length || !data.statusCodeDistribution[expected]) {
     return `load process exited ${status}, unexpected statuses ${JSON.stringify(badStatuses)}, errors ${JSON.stringify(errors)}`;
+  }
+}
+
+const compatibility: { target: Target; check: string; expected: number; actual: number | string }[] = [];
+
+async function checkHttp(server: URL, target: Target) {
+  const cases = [
+    ['missing route', '/missing', 'GET', 404],
+    ['HEAD', '/json', 'HEAD', 200],
+    ['invalid DTO', '/validated', 'POST', 400, '{"name":"test","count":"oops"}'],
+    ['malformed JSON', '/post', 'POST', 400, '{'],
+    ['whitelist', '/validated', 'POST', 201, '{"name":"Bun","count":7,"extra":true}'],
+  ] as const;
+  for (const [check, path, method, expected, body] of cases) {
+    try {
+      const response = await fetch(new URL(path, server), {
+        method, body, headers: body ? { 'content-type': 'application/json' } : {},
+        signal: AbortSignal.timeout(3500),
+      });
+      const text = await response.text();
+      const wrongBody = (check === 'HEAD' && text !== '') ||
+        (check === 'whitelist' && text !== scenarios.validated.body);
+      compatibility.push({ target, check, expected, actual: wrongBody ? response.status + ' unexpected body' : response.status });
+    } catch (error) {
+      compatibility.push({ target, check, expected, actual: sanitized(error) });
+    }
   }
 }
 
@@ -324,6 +361,7 @@ async function validate(work: Task[]): Promise<Validation[]> {
         const { result, status } = await fanout(server.url, task.target, 0, 0, 8);
         if (status || result.measure?.deliveries !== 8) throw new Error(result.error ?? 'WS preflight did not deliver eight frames');
       }
+      if (httpScenario === 'json') await checkHttp(server.url, task.target);
       validations.push({ ...task, eligible: true });
     } catch (error) {
       validations.push({ ...task, eligible: false, reason: sanitized(error) });
@@ -413,18 +451,19 @@ async function run(task: Task, round: number): Promise<Run> {
 }
 
 const buildSha = command(['git', 'rev-parse', 'HEAD']);
-const experimentSha = !soak && existsSync(resolve(nativeDist, '../native-sha'))
+const experimentSha = !httpScenario && !soak && existsSync(resolve(nativeDist, '../native-sha'))
   ? readFileSync(resolve(nativeDist, '../native-sha'), 'utf8').trim() : undefined;
-if (!quick && !soak && !experimentSha) throw new Error('Full run requires the verified native-routes build');
+if (!httpScenario && !quick && !soak && !experimentSha) throw new Error('Full run requires the verified native-routes build');
 command([process.execPath, 'run', 'build']);
 command([process.execPath, 'x', 'tsc', '-p', 'bench/tsconfig.json']);
 const work = targets();
 const stamp = new Date().toISOString().replaceAll(':', '-');
-const path = resolve(root, 'bench/results', soak ? 'soak' : '.', (quick ? 'quick-' : '') + stamp + '.json');
+const path = resolve(root, 'bench/results', httpScenario ? 'http/' + httpScenario : soak ? 'soak' : '.', (quick ? 'quick-' : '') + stamp + '.json');
 const order: Task[][] = [];
 const runs: Run[] = [];
 const validations: Validation[] = [];
 const result = {
+  httpScenario, compatibility,
   complete: false, quick, soak: soak || undefined, rounds, warmupSeconds: warmup, measuredSeconds: measure, connections, stamp,
   releaseSha: buildSha, experimentSha, serverCores, generatorCores, order, runs, validations,
   host: { platform: platform(), kernel: release(), cpu: cpus()[0]?.model, logicalCpus: availableParallelism(), memory: totalmem() },

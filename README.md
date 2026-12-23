@@ -1,4 +1,4 @@
-# @hasdfa/nestjs-bun
+# nestjs-bun
 
 Native Bun HTTP and WebSocket adapters for NestJS 11 and 12, plus modules for Bun SQL, Redis, and cron.
 
@@ -11,7 +11,11 @@ Native Bun HTTP and WebSocket adapters for NestJS 11 and 12, plus modules for Bu
 | Optional dependencies | `@nestjs/websockets` for `./ws`, `@nestjs/microservices` for `./microservices` |
 | Socket.IO peers | `@nestjs/websockets` and `@nestjs/platform-socket.io` matching Nest (`^11.0.1 || ^12.6.0`), `socket.io@^4.8.0`, `@socket.io/bun-engine@0.1.2` |
 
-## Install from GitHub Packages
+## Package names
+
+GitHub Packages distributes `@hasdfa/nestjs-bun`. The public npm package is [`nestjs-bun`](https://www.npmjs.com/package/nestjs-bun). Check the version available in your registry before upgrading. Use one package throughout the application. The examples below use GitHub Packages. For the public package, replace `@hasdfa/nestjs-bun` with `nestjs-bun` in commands and imports, including subpaths, and skip the GitHub configuration.
+
+### Install from GitHub Packages
 
 Use a GitHub account with read access to [the package](https://github.com/users/hasdfa/packages/npm/package/nestjs-bun). Add these lines to the project’s `.npmrc` and set `GH_PKG_TOKEN` in your environment to a GitHub personal access token (classic) with `read:packages`. Keep the token out of source control.
 

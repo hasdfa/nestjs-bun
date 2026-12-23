@@ -1,6 +1,6 @@
 # Upgrading from 0.3.0 to 1.0
 
-Keep your existing `@hasdfa/nestjs-bun` imports and Nest major version. Bun 1.4.3 or later and Nest `^11.0.1` or `^12.6.0` are supported. Use matching versions of the Nest packages in your app.
+Keep your current package name, imports and Nest major version. Bun 1.4.3 or later and Nest `^11.0.1` or `^12.6.0` are supported. Use matching versions of the Nest packages in your app.
 
 ## Install
 
@@ -15,7 +15,7 @@ If the project already installs 0.3.0 from GitHub Packages, reuse its registry c
 bun add --exact @hasdfa/nestjs-bun@1.0.0
 ```
 
-If you previously used an unscoped build, remove `nestjs-bun` and replace its import prefix with `@hasdfa/nestjs-bun` throughout the application. Keep a single installed copy so the test helper and WebSocket adapters recognize the HTTP adapter instance.
+For the public npm package, use `bun add --exact nestjs-bun@1.0.0` once available and retain the `nestjs-bun` import prefix. GitHub registry configuration applies only to the scoped package. Keep a single installed copy so the test helper and WebSocket adapters recognize the HTTP adapter instance.
 
 ## Check the application
 

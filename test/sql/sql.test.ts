@@ -2,6 +2,7 @@ import { expect, spyOn, test } from 'bun:test';
 import { Injectable, Logger, Module } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { BunAdapter } from '../../src/http/index.js';
+import { HandlerDrain } from '../../src/internal/handler-drain.js';
 import { BunSqlModule, InjectSql, OnPgNotify } from '../../src/sql/index.js';
 
 const nestOptions = { logger: false, abortOnError: false } as const;
@@ -193,4 +194,58 @@ test('shutdown lets an active notification finish using its pool', async () => {
     await closing;
   }
   expect(completed).toBe(true);
+});
+
+test('shutdown declines a later notification while an accepted handler uses another pool and fails', async () => {
+  const started = Promise.withResolvers<void>();
+  const resume = Promise.withResolvers<void>();
+  const seen: string[] = [];
+  @Injectable()
+  class Notifications {
+    constructor(@InjectSql('events') readonly events: Bun.SQL, @InjectSql('data') readonly data: Bun.SQL) {}
+
+    @OnPgNotify('drain_test', { connection: 'events' })
+    async handle(payload: string) {
+      seen.push(payload);
+      await this.events`SELECT 1`;
+      started.resolve();
+      await resume.promise;
+      await this.data`SELECT 2`;
+      throw new Error('failed after second query');
+    }
+  }
+  @Module({
+    imports: ['events', 'data'].map(name => BunSqlModule.forRoot({ name, url: postgresUrl() })),
+    providers: [Notifications],
+  })
+  class App {}
+
+  const app = await NestFactory.createApplicationContext(App, nestOptions);
+  const { events, data } = app.get(Notifications);
+  const errors = spyOn(Logger.prototype, 'error').mockImplementation(() => {});
+  const drain = spyOn(HandlerDrain.prototype, 'drain');
+  const run = spyOn(HandlerDrain.prototype, 'run');
+  let closing: Promise<void> | undefined;
+  try {
+    await events.notify('drain_test', 'first');
+    await started.promise;
+    closing = app.close();
+    for (let i = 0; i < 100 && !drain.mock.calls.length; i++) await Bun.sleep(5);
+    expect(drain).toHaveBeenCalled();
+    await events.notify('drain_test', 'second');
+    for (let i = 0; i < 100 && run.mock.calls.length < 2; i++) await Bun.sleep(5);
+    expect(run).toHaveBeenCalledTimes(2);
+    resume.resolve();
+    await closing;
+    expect(seen).toEqual(['first']);
+    expect(errors).toHaveBeenCalledTimes(1);
+    expect(errors).toHaveBeenCalledWith(new Error('failed after second query'));
+    for (const sql of [events, data]) await expect(Promise.resolve(sql`SELECT 1`)).rejects.toThrow();
+  } finally {
+    resume.resolve();
+    drain.mockRestore();
+    run.mockRestore();
+    errors.mockRestore();
+    await (closing ?? app.close());
+  }
 });

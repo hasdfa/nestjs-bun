@@ -268,14 +268,10 @@ class Dispatch {
             if (res.headersSent) return;
             continue;
           }
-          void pending.then(body => {
-            try {
-              this.req.body = body;
-              this.advance();
-            } catch (cause) {
-              this.fail(cause);
-            }
-          }, error => this.fail(layer.parser.error(error)));
+          this.reject ??= this.fail.bind(this);
+          void pending.then(() => {
+            try { this.advance(); } catch (cause) { this.fail(cause); }
+          }, this.reject);
         } catch (cause) {
           this.fail(cause);
         }

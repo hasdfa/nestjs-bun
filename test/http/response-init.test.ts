@@ -54,3 +54,15 @@ test('appending after setting a cookie preserves both values', async () => {
   const response = await res.json({ ok: true }).result();
   expect(response.headers.getSetCookie()).toEqual(['a=1', 'b=2']);
 });
+
+test('JSON serialization can replace a pending header and append multiple cookies', async () => {
+  const res = new BunResponseWrapper('GET').setHeader('x-first', 'initial');
+  const response = await res.json({ toJSON() {
+    res.removeHeader('x-first').setHeader('content-type', 'application/problem+json');
+    res.appendHeader('set-cookie', 'a=1').appendHeader('set-cookie', 'b=2');
+    return { ok: true };
+  } }).result();
+  expect(response.headers.has('x-first')).toBe(false);
+  expect(response.headers.get('content-type')).toBe('application/problem+json');
+  expect(response.headers.getSetCookie()).toEqual(['a=1', 'b=2']);
+});

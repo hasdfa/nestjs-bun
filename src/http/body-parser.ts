@@ -58,12 +58,7 @@ export class BodyParser {
     this.settings.set(type, { rawBody, limit });
   }
 
-  error(cause: unknown) {
-    if (cause instanceof PayloadTooLargeException) return cause;
-    return new BadRequestException(cause instanceof SyntaxError ? 'Invalid request body' : 'Could not read request body');
-  }
-
-  parse(req: BunRequestWrapper): Promise<unknown> | undefined {
+  parse(req: BunRequestWrapper): Promise<void> | undefined {
     // Bun.serve discards GET and HEAD bodies, and reading request headers is costly.
     if ((req.method === 'GET' || req.method === 'HEAD') && req[hasNativeFraming]) return;
     const native = req.native;
@@ -83,21 +78,27 @@ export class BodyParser {
     const fixed = req[hasNativeFraming] && contentLength !== null && length > 0 && /^\d+$/.test(contentLength)
       && !headers.has('transfer-encoding');
     const raw = settings?.rawBody ?? this.rawBody;
-    if (fixed && type === 'json' && !raw) return native.json();
+    if (fixed && type === 'json' && !raw) {
+      return native.json().then(body => { req.body = body; }, error => {
+        throw new BadRequestException(error instanceof SyntaxError ? 'Invalid request body' : 'Could not read request body');
+      });
+    }
     const body = fixed ? null : native.body;
     if (!fixed && !body) return;
     const bytes = body ? readBody(body, limit) : native.bytes();
     return bytes.then(bytes => {
       const text = decoder.decode(bytes);
-      const parsed = type === 'json' ? JSON.parse(text) : type === 'urlencoded' ? parse(text) : text;
+      try {
+        req.body = type === 'json' ? JSON.parse(text) : type === 'urlencoded' ? parse(text) : text;
+      } catch {
+        throw new BadRequestException('Invalid request body');
+      }
       if (raw) {
         req.rawBody = Buffer.isBuffer(bytes) ? bytes : Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
       }
-      return parsed;
     }, cause => {
-      // A stream can itself reject with SyntaxError before JSON decoding begins.
-      if (cause instanceof SyntaxError) throw new BadRequestException('Could not read request body');
-      throw cause;
+      if (cause instanceof PayloadTooLargeException) throw cause;
+      throw new BadRequestException('Could not read request body');
     });
   }
 }

@@ -122,7 +122,15 @@ export class BunResponseWrapper {
   }
 
   private finish(response: Response, single?: SingleHeader) {
-    if (single) response.headers.set(single.name, single.value);
+    if (single) {
+      // A custom toJSON can read or mutate headers during native serialization.
+      if (this.#headers) {
+        for (const [name, value] of this.#headers) {
+          if (name !== 'set-cookie') response.headers.set(name, value);
+        }
+        for (const cookie of this.#headers.getSetCookie()) response.headers.append('set-cookie', cookie);
+      } else response.headers.set(single.name, single.value);
+    }
     this.#response = response;
     this.#resolve?.(response);
     return this;

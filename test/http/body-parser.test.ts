@@ -42,3 +42,22 @@ test('a throwing body setter still goes through the router error path', async ()
   const result = await adapter.dispatch(new Request('http://localhost/', { method: 'POST', headers, body: '{}' }));
   expect(result.status).toBe(500);
 });
+
+test('byte parsing assigns the parsed body before rawBody and preserves setter errors', async () => {
+  for (const property of ['body', 'rawBody']) {
+    const adapter = new BunAdapter();
+    const block: Handler = (req, _res, next) => {
+      Object.defineProperty(req, property, { set() { throw new Error('read only'); } });
+      next();
+    };
+    adapter.use(block);
+    adapter.registerParserMiddleware('', true);
+    adapter.setErrorHandler((error: Error & { status?: number }, req: { body?: unknown }, res: BunResponseWrapper) =>
+      res.status(error.status ?? 500).json({ message: error.message, body: req.body }));
+    const response = await adapter.dispatch(new Request('http://localhost/', { method: 'POST', headers, body: '42' }));
+    expect(response.status).toBe(property === 'body' ? 400 : 500);
+    expect(await response.json()).toEqual(property === 'body'
+      ? { message: 'Invalid request body' }
+      : { message: 'read only', body: 42 });
+  }
+});

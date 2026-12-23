@@ -223,3 +223,38 @@ test('beginDrain enforces the HTTP deadline even if a Nest shutdown hook stalls'
     await server.close();
   }
 });
+
+test('shutdown admits no new work and finishes a batch of concurrent requests', async () => {
+  const size = 32;
+  const entered = Promise.withResolvers<void>();
+  const resume = Promise.withResolvers<void>();
+  let count = 0;
+  const adapter = new BunAdapter({ drainTimeoutMs: 3000 });
+  adapter.initHttpServer({});
+  adapter.get('/', async (_, res) => {
+    if (++count === size) entered.resolve();
+    await resume.promise;
+    res.end('ok');
+  });
+  const server = adapter.listen(0, '127.0.0.1');
+  const url = server.bun!.url;
+  const batch = () => Promise.all(Array.from({ length: size }, async () => {
+    const response = await fetch(url);
+    await response.text();
+    return response.status;
+  }));
+  try {
+    const accepted = batch();
+    await entered.promise;
+    adapter.beginDrain();
+    expect(await batch()).toEqual(Array(size).fill(503));
+    const stopping = server.close();
+    resume.resolve();
+    expect(await accepted).toEqual(Array(size).fill(200));
+    await stopping;
+    expect(count).toBe(size);
+  } finally {
+    resume.resolve();
+    await server.close();
+  }
+});

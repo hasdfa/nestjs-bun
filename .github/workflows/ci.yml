@@ -112,6 +112,20 @@ jobs:
         env:
           PLATFORM_BUN_TEST_REDIS: redis://127.0.0.1:${{ job.services.redis.ports['6379'] }}
 
+  ecosystem-http:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        nest: ['11.2.15', '12.7.6']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.5.0'
+      - run: ./scripts/ecosystem-http.sh ${{ matrix.nest }}
+
   pack-smoke:
     if: github.event_name != 'schedule'
     runs-on: ubuntu-latest

@@ -1,0 +1,7 @@
+*
+!package.json
+!bun.lock
+!*.tgz
+!tsconfig.json
+!schema.sql
+!src

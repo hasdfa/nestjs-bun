@@ -3,12 +3,17 @@ import type { BunUpgrade } from '../http/upgrade.js';
 
 export type WsPayload = Parameters<Bun.ServerWebSocket<BunUpgrade>['send']>[0];
 
-export class BunWsClient extends EventEmitter {
+export class BunWsClient<T = unknown> extends EventEmitter {
+  /** Set by the adapter's authorize option, otherwise undefined. */
+  readonly identity: T;
+
   constructor(
     private readonly socket: Bun.ServerWebSocket<BunUpgrade>,
     private readonly topicPrefix: string,
+    identity?: T,
   ) {
     super();
+    this.identity = identity as T;
     // Nest 11's default WebSocket exception filter emits on the client.
     this.on('exception', (data: unknown) => this.send(JSON.stringify({ event: 'exception', data })));
   }

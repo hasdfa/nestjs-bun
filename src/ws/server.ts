@@ -2,9 +2,11 @@ import { EventEmitter } from 'node:events';
 import { Logger } from '@nestjs/common';
 import { BunWsClient } from './client.js';
 import type { WsPayload } from './client.js';
-import type { BunUpgrade, UpgradeFactory } from '../http/upgrade.js';
+import type { BunUpgrade } from '../http/upgrade.js';
 
 export const ackKey = Symbol('ack');
+export const isClosing = Symbol('server is closing');
+export const handshakes = Symbol('pending handshakes');
 export type WsMessage = { event: string; data?: unknown; [ackKey]?: (response?: unknown) => void };
 
 let serverId = 0;
@@ -14,6 +16,7 @@ export class BunWsServer extends EventEmitter {
   private readonly logger = new Logger(BunWsServer.name);
   private readonly topicPrefix = `nest:${++serverId}:`;
   private closing?: Promise<void>;
+  readonly [handshakes] = new Set<Promise<unknown>>();
 
   constructor(
     private readonly getNative: () => Bun.Server<BunUpgrade> | undefined,
@@ -32,12 +35,14 @@ export class BunWsServer extends EventEmitter {
     return this.getNative()?.subscriberCount(this.topicPrefix + topic) ?? 0;
   }
 
-  readonly upgrade: UpgradeFactory = request => {
+  get [isClosing]() { return this.closing !== undefined; }
+
+  readonly upgrade = (request: Request, identity?: object): BunUpgrade => {
     let client: BunWsClient | undefined;
     return {
       open: socket => {
         if (this.closing) return socket.terminate();
-        client = new BunWsClient(socket, this.topicPrefix);
+        client = new BunWsClient(socket, this.topicPrefix, identity);
         this.clients.add(client);
         this.emit('connection', client, request);
       },
@@ -96,6 +101,8 @@ export class BunWsServer extends EventEmitter {
         } finally {
           clearTimeout(timer);
         }
+        // Nest closes dependencies next. Each handshake ends within authorizeTimeoutMs.
+        if (!force) await Promise.all(this[handshakes]);
         await this.release();
         this.emit('close');
       });

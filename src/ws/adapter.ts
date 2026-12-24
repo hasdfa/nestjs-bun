@@ -1,21 +1,31 @@
 import { Logger } from '@nestjs/common';
 import type { INestApplication, WsMessageHandler } from '@nestjs/common';
+import { ModulesContainer } from '@nestjs/core';
 import { AbstractWsAdapter } from '@nestjs/websockets';
+import { GATEWAY_METADATA, GATEWAY_OPTIONS } from '@nestjs/websockets/constants.js';
 import { EMPTY, Subject, catchError, defer, finalize, fromEvent, mergeMap, queueScheduler, subscribeOn, takeUntil, tap } from 'rxjs';
 import type { Observable } from 'rxjs';
 import { requireBun } from '../internal/runtime.js';
 import { BunAdapter } from '../http/bun-adapter.js';
 import { originalUrl } from '../http/request.js';
 import { mountPath, requestPath } from '../http/router.js';
+import { registerFetch } from '../http/server-shim.js';
 import type { BunHttpServer } from '../http/server-shim.js';
-import { tryUpgrade, websocketHandler } from '../http/upgrade.js';
+import { isUpgrade, tryUpgrade, websocketHandler } from '../http/upgrade.js';
 import type { BunUpgrade, BunWsOptions } from '../http/upgrade.js';
+import { authorizer } from './authorize.js';
 import type { BunWsClient } from './client.js';
 import { BunWsServer, ackKey } from './server.js';
 import type { WsMessage } from './server.js';
 
 type GatewayOptions = { path?: string; perMessageDeflate?: false };
 type Owner = { native: Bun.Server<BunUpgrade>; gateways: Map<string, BunWsServer> };
+
+const connectionChecks = ['verifyClient', 'allowRequest'];
+
+function refuseCheck(option: string): never {
+  throw new Error(`BunWsAdapter does not support ${option}. Use the authorize option of BunWsAdapter instead.`);
+}
 
 export class BunWsAdapter extends AbstractWsAdapter<BunWsServer, BunWsClient, GatewayOptions> {
   private readonly http?: BunHttpServer;
@@ -25,6 +35,7 @@ export class BunWsAdapter extends AbstractWsAdapter<BunWsServer, BunWsClient, Ga
   private readonly queues = new WeakMap<BunWsClient, (job: Observable<unknown>) => void>();
   private readonly concurrency: number;
   private readonly capacity: number;
+  private readonly authorize?: ReturnType<typeof authorizer>;
 
   constructor(app?: INestApplication, private readonly options?: BunWsOptions) {
     super(app);
@@ -43,15 +54,30 @@ export class BunWsAdapter extends AbstractWsAdapter<BunWsServer, BunWsClient, Ga
       this.http = adapter.getHttpServer();
       if (options) this.http.configureWebSocket(options);
     }
+    // An explicit undefined is probably a wiring mistake, so it must not disable the check.
+    if (options && 'authorize' in options) {
+      this.authorize = authorizer(options, this.http);
+      if (app) this.refuseGatewayChecks(app);
+    }
+  }
+
+  // Nest 11 ignores the options of a second gateway on the same path, so create() never sees them.
+  private refuseGatewayChecks(app: INestApplication) {
+    for (const module of app.get(ModulesContainer).values()) {
+      for (const { metatype } of module.providers.values()) {
+        if (!metatype || !Reflect.hasMetadata(GATEWAY_METADATA, metatype)) continue;
+        const gateway = Reflect.getMetadata(GATEWAY_OPTIONS, metatype) as Record<string, unknown> | undefined;
+        const check = connectionChecks.find(key => gateway?.[key] != null);
+        if (check) refuseCheck(check);
+      }
+    }
   }
 
   create(port: number, options?: GatewayOptions) {
     for (const [key, value] of Object.entries(options ?? {})) {
       if (key === 'path' || (key === 'perMessageDeflate' && value === false)) continue;
-      const option = key === 'verifyClient' || key === 'allowRequest'
-        ? `${key}. Enforce handshake checks at a trusted reverse proxy or use an adapter with handshake hooks.`
-        : `gateway option "${key}"`;
-      throw new Error(`BunWsAdapter does not support ${option}`);
+      if (connectionChecks.includes(key)) refuseCheck(key);
+      throw new Error(`BunWsAdapter does not support gateway option "${key}"`);
     }
     const path = mountPath(options?.path);
     if (port === 0) {
@@ -63,7 +89,10 @@ export class BunWsAdapter extends AbstractWsAdapter<BunWsServer, BunWsClient, Ga
         unregister();
         this.shared.delete(path);
       });
-      const unregister = http.registerUpgrade(path, gate.upgrade);
+      const { authorize } = this;
+      const unregister = authorize
+        ? http[registerFetch](path, (request, server) => isUpgrade(request) && authorize(gate, path, 0, request, server))
+        : http.registerUpgrade(path, gate.upgrade);
       this.shared.set(path, gate);
       return gate;
     }
@@ -84,11 +113,14 @@ export class BunWsAdapter extends AbstractWsAdapter<BunWsServer, BunWsClient, Ga
 
   private listen(port: number) {
     const gateways = new Map<string, BunWsServer>();
+    const { authorize } = this;
     const native = Bun.serve({
       port,
       websocket: websocketHandler(this.options),
       fetch(request, server) {
-        const gateway = gateways.get(requestPath(originalUrl(request.url)));
+        const path = requestPath(originalUrl(request.url));
+        const gateway = gateways.get(path);
+        if (authorize && gateway && isUpgrade(request)) return authorize(gateway, path, port, request, server);
         if (tryUpgrade(server, request, gateway?.upgrade)) return;
         return new Response(null, { status: gateway ? 426 : 404 });
       },

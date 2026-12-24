@@ -3,7 +3,6 @@ import { isIP } from 'node:net';
 import { Server as TlsServer } from 'node:tls';
 import type { NestApplicationOptions } from '@nestjs/common';
 import { Logger } from '@nestjs/common';
-import type { BunDispatch } from './bun-adapter.js';
 import { requireBun } from '../internal/runtime.js';
 import { originalUrl } from './request.js';
 import { requestPath } from './router.js';
@@ -171,7 +170,9 @@ export class BunHttpServer extends EventEmitter {
     return (this.requests.idle ??= Promise.withResolvers<void>()).promise;
   }
 
-  [trackDispatch](handle: BunDispatch, request: Request, server?: Bun.Server<unknown>) {
+  [trackDispatch]<T>(
+    handle: (request: Request, server?: Bun.Server<unknown>) => T | Promise<T>, request: Request, server?: Bun.Server<unknown>,
+  ) {
     const requests = this.requests;
     requests.active++;
     const done = () => {

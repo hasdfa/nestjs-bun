@@ -5,13 +5,37 @@ export interface BunUpgrade {
 }
 
 export type UpgradeFactory = (request: Request) => BunUpgrade;
-export type FetchHook = (request: Request, server: Bun.Server<BunUpgrade>) => Response | Promise<Response>;
+/** Return false to pass the request on to HTTP routing. */
+export type FetchHook = (request: Request, server: Bun.Server<BunUpgrade>) => Response | Promise<Response> | false;
+
+export interface BunWsHandshake {
+  /** Normalized gateway path, such as "/events". */
+  readonly path: string;
+  /** Port declared by the gateway, or 0 when it shares the HTTP listener. */
+  readonly port: number;
+  /** Address of the socket peer, which is the proxy behind a reverse proxy. */
+  readonly remoteAddress?: string;
+  /** Aborted when the client disconnects or the check times out. */
+  readonly signal: AbortSignal;
+}
+
+/** An identity accepts the handshake. A Response with status 300 or higher rejects it. */
+export type BunWsAuthorization<T extends object = object> = { identity: T } | Response;
+
+export type BunWsAuthorize<T extends object = object> = (
+  request: Request,
+  handshake: BunWsHandshake,
+) => BunWsAuthorization<T> | Promise<BunWsAuthorization<T>>;
 
 export type BunWsOptions = Pick<Bun.WebSocketHandler<BunUpgrade>,
   'maxPayloadLength' | 'backpressureLimit' | 'idleTimeout'
 > & {
   maxConcurrentMessages?: number;
   maxQueuedMessages?: number;
+  /** Runs before every WebSocket upgrade, on all gateway ports and paths. */
+  authorize?: BunWsAuthorize;
+  /** Milliseconds before a pending check is refused. Defaults to 5000. */
+  authorizeTimeoutMs?: number;
 };
 
 export const websocket = {
@@ -32,7 +56,10 @@ export function websocketHandler(options?: BunWsOptions): Bun.WebSocketHandler<B
   };
 }
 
+export function isUpgrade(request: Request) {
+  return request.headers.get('upgrade')?.toLowerCase() === 'websocket';
+}
+
 export function tryUpgrade(server: Bun.Server<BunUpgrade>, request: Request, factory?: UpgradeFactory) {
-  return !!factory && request.headers.get('upgrade')?.toLowerCase() === 'websocket'
-    && server.upgrade(request, { data: factory(request) });
+  return !!factory && isUpgrade(request) && server.upgrade(request, { data: factory(request) });
 }

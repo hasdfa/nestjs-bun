@@ -8,7 +8,7 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 stage="$work/package"
 "$bun_bin" run build --outDir "$stage/dist"
-cp package.json LICENSE README.md MIGRATION.md OPERATIONS.md DATA.md ROUTING.md RPC.md "$stage"
+cp package.json LICENSE README.md MIGRATION.md OPERATIONS.md DATA.md ROUTING.md RPC.md MIGRATING-FROM-NODE.md "$stage"
 (
   cd "$stage"
   "$bun_bin" pm pack --destination "$work" --quiet

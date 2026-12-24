@@ -59,18 +59,24 @@ function validateLimits(limits?: MultipartLimits) {
   }
 }
 
+// Nest 11 omits the default `error` text when options are passed without a description.
+const badRequest = (message: string, cause: unknown) =>
+  new BadRequestException(message, { cause, description: 'Bad Request' });
+
 function mapError(reason: unknown) {
   if (reason instanceof MultipartError) {
-    const options = { cause: reason.cause ?? reason };
-    if (reason.cause?.code === 'LIMIT_FILE_SIZE') return new PayloadTooLargeException(reason.message, options);
-    return new BadRequestException(reason.message, options);
+    const cause = reason.cause ?? reason;
+    if (reason.cause?.code === 'LIMIT_FILE_SIZE') {
+      return new PayloadTooLargeException(reason.message, { cause, description: 'Payload Too Large' });
+    }
+    return badRequest(reason.message, cause);
   }
   if (reason instanceof MultipartReadError) {
     const cause: unknown = reason.cause;
     if (cause instanceof Error && cause.message.includes('Request body exceeded maxRequestBodySize')) {
       return new PayloadTooLargeException(undefined, { cause });
     }
-    return new BadRequestException(reason.message, { cause });
+    return badRequest(reason.message, cause);
   }
   return reason;
 }

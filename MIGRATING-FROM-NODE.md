@@ -234,7 +234,7 @@ The Nest error body for 404 and for thrown exceptions is the same on all three p
 
 The default limit is 1 MiB for each parser type. The 413 body is `{"message":"Payload Too Large","statusCode":413}`. Malformed JSON gives 400 with the message `Invalid request body`. Both texts differ from Express and Fastify.
 
-Set a limit with a number of bytes. A string such as `'5mb'` stops startup with `Body parser limit must be a nonnegative byte count`. The parser types are `json`, `urlencoded` and `text`. `useBodyParser('raw')` is accepted and does nothing. Read binary bodies from `req.native` as in the controller above.
+Set a limit with a number of bytes. A string such as `'5mb'` stops startup with `Body parser limit must be a nonnegative byte count`. The parser types are `json`, `urlencoded` and `text`. `useBodyParser('raw')` logs a warning and does nothing. Read binary bodies from `req.native` as in the controller above.
 
 With `bodyParser: false`, `req.body` stays `undefined` and `req.native` is unread. To skip parsing on selected routes, and for the listener-wide limit, see [ROUTING.md](ROUTING.md#keep-selected-bodies-unread).
 
@@ -392,8 +392,6 @@ Thirty-three upload requests gave the same status and message on Express and nes
 | Mode of files written to disk | From the process umask, `0664` in the test | `0600` |
 
 The defaults for parts (1000) and field value size (1 MiB) match. The [README](README.md#file-uploads) lists every limit and its response.
-
-On Nest 11 the nestjs-bun error body has no `error` field: `{"message":"File too large","statusCode":413}`. Express on Nest 11 includes `"error":"Payload Too Large"`.
 
 A multer storage engine passed as `storage` gives 500, because the storage interface differs. Store to memory or disk and move the file in the handler. On Nest 12, Fastify's upload interceptors refused a 5 MiB file in memory by default. nestjs-bun accepts it, so set `limits.fileSize`.
 

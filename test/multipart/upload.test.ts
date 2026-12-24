@@ -198,7 +198,9 @@ test('rejects exceeded limits and cleans up earlier files', async () => {
     extend(body);
     const response = await send('/', post(body, { 'x-cap': '4' }));
     expect(response.status).toBe(status);
-    expect(await response.json()).toMatchObject({ message });
+    expect(await response.json()).toEqual({
+      message, statusCode: status, error: status === 413 ? 'Payload Too Large' : 'Bad Request',
+    });
     expect(await fs.readdir(dest)).toEqual([]);
   }
 

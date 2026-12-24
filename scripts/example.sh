@@ -45,7 +45,7 @@ trap 'exit 143' TERM
 
 echo '== Pack this checkout and install it into a copy of the example'
 bun run build --outDir "$work/package/dist"
-cp package.json LICENSE README.md MIGRATION.md OPERATIONS.md DATA.md ROUTING.md RPC.md "$work/package"
+cp package.json LICENSE README.md MIGRATION.md OPERATIONS.md DATA.md ROUTING.md RPC.md MIGRATING-FROM-NODE.md "$work/package"
 mkdir "$app"
 (cd "$work/package" && bun pm pack --filename "$app/nestjs-bun.tgz" --quiet)
 tar -C examples/api --exclude=./node_modules --exclude=./.env -cf - . | tar -C "$app" -xf -

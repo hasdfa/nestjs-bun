@@ -42,7 +42,7 @@
     "./testing": { "types": "./dist/testing/inject.d.ts", "import": "./dist/testing/inject.js", "default": "./dist/testing/inject.js" },
     "./multipart": { "types": "./dist/multipart/index.d.ts", "import": "./dist/multipart/index.js", "default": "./dist/multipart/index.js" }
   },
-  "files": ["dist", "MIGRATION.md", "OPERATIONS.md", "DATA.md", "ROUTING.md", "RPC.md"],
+  "files": ["dist", "MIGRATION.md", "OPERATIONS.md", "DATA.md", "ROUTING.md", "RPC.md", "MIGRATING-FROM-NODE.md"],
   "dependencies": {
     "path-to-regexp": "^8.3.0"
   },

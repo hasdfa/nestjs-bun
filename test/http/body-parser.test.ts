@@ -1,4 +1,5 @@
-import { expect, test } from 'bun:test';
+import { expect, spyOn, test } from 'bun:test';
+import { Logger } from '@nestjs/common';
 import { BunAdapter, type BunResponseWrapper } from '../../src/http/index.js';
 import type { Handler } from '../../src/http/router.js';
 
@@ -59,5 +60,15 @@ test('byte parsing assigns the parsed body before rawBody and preserves setter e
     expect(await response.json()).toEqual(property === 'body'
       ? { message: 'Invalid request body' }
       : { message: 'read only', body: 42 });
+  }
+});
+
+test('an unsupported parser type is reported', () => {
+  const warn = spyOn(Logger, 'warn').mockImplementation(() => {});
+  try {
+    new BunAdapter().useBodyParser('raw' as 'text', false);
+    expect(warn).toHaveBeenCalledWith('Body parser type "raw" is not supported. Read the body from req.native instead.', 'BunAdapter');
+  } finally {
+    warn.mockRestore();
   }
 });

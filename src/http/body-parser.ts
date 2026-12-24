@@ -1,9 +1,10 @@
-import { BadRequestException, PayloadTooLargeException } from '@nestjs/common';
+import { BadRequestException, Logger, PayloadTooLargeException } from '@nestjs/common';
 import { parse } from 'node:querystring';
 import { requestPath } from './router.js';
 import { hasNativeFraming, type BunRequestWrapper } from './request.js';
 
-export type ParserType = 'json' | 'urlencoded' | 'text';
+const parserTypes = ['json', 'urlencoded', 'text'] as const;
+export type ParserType = typeof parserTypes[number];
 export type ParserOptions = { limit?: number };
 type ParseContinuation = { resume(): void; fail(error: unknown): void };
 type Settings = { rawBody: boolean; limit: number };
@@ -56,6 +57,11 @@ export class BodyParser {
   configure(type: ParserType, rawBody: boolean, options?: ParserOptions) {
     const limit = options?.limit ?? defaultParserLimit;
     if (!Number.isSafeInteger(limit) || limit < 0) throw new RangeError('Body parser limit must be a nonnegative byte count');
+    if (!parserTypes.includes(type)) {
+      // Nest forwards app.useBodyParser() untyped, and 1.x has always started with such calls.
+      Logger.warn(`Body parser type "${type}" is not supported. Read the body from req.native instead.`, 'BunAdapter');
+      return;
+    }
     this.settings.set(type, { rawBody, limit });
   }
 

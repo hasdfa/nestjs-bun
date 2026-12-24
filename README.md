@@ -11,6 +11,13 @@ Native Bun HTTP and WebSocket adapters for NestJS 11 and 12, plus modules for Bu
 | Optional dependencies | `@nestjs/websockets` for `./ws`, `@nestjs/microservices` for `./microservices` |
 | Socket.IO peers | `@nestjs/websockets` and `@nestjs/platform-socket.io` matching Nest (`^11.0.1 || ^12.6.0`), `socket.io@^4.8.0`, `@socket.io/bun-engine@0.1.2` |
 
+## New in 1.2
+
+- [Moving from Express or Fastify](MIGRATING-FROM-NODE.md) covers what blocks a move, each behavior difference and a rollout with a way back.
+- [Handshake authorization](#authorize-connections) accepts or rejects a WebSocket before the upgrade and attaches the user to the client.
+- Swagger UI, express-session, Passport sessions, compression and nestjs-pino work. See [Compatibility limits](#compatibility-limits).
+- [`examples/api`](https://github.com/hasdfa/nestjs-bun/tree/main/examples/api) is a small service to copy as a starting point. It has JWT login, PostgreSQL, a Redis cache, authorized WebSocket updates, health checks, graceful shutdown and a non-root Docker image.
+
 ## New in 1.1
 
 - [HTTP lifecycle and installation](OPERATIONS.md) covers `wrapDispatch`, `await res.result()`, `beginDrain()`, `waitForDispatches()`, `drainTimeoutMs`, coordinating multiple ports and HTTP-only pnpm installation.
@@ -222,11 +229,56 @@ Clients send `{"event":"join","data":null}`. For messages without an ID, each no
 
 Configure listener-wide `maxPayloadLength`, `backpressureLimit`, and `idleTimeout` in the second argument to `new BunWsAdapter(app, options)`. The default maximum payload is 1 MiB. The backpressure and idle limits use Bun's defaults and compression is disabled. Clients observe close code 1006 for oversized messages on Bun 1.4.3 and 1009 starting with Bun 1.4.4.
 
-Gateway options support `path` and `perMessageDeflate: false`. Namespace and handshake hooks such as `verifyClient` and `allowRequest` are unsupported. For handshake-time authorization or origin checks, configure a trusted reverse proxy or choose a WebSocket adapter with handshake hooks.
+Gateway options support `path` and `perMessageDeflate: false`. Namespaces, `verifyClient` and `allowRequest` stop startup. Early Nest 11 releases ignore the options of a second gateway on the same path. There, the adapter logs a warning instead unless `authorize` is set. Use `authorize` to check handshakes.
 
 Each native WebSocket client shares a limit of 32 active handler invocations and 64 queued invocations across gateways. Tune `maxConcurrentMessages` and `maxQueuedMessages` on `BunWsAdapter`. Use a concurrency of 1 for ordered execution or a queue size of 0 to reject excess work immediately. Overflow closes the connection with code 1013 and discards queued work. Running promises may still finish. A dropped nonempty send also requests a 1013 close if the socket is still open. Bun can disconnect a slow reader first. Buffered sends are never retried. Observe the native client's `disconnect` event for the reason and close code.
 
 Graceful shutdown sends code 1001 to native clients and gives them one second to disconnect before termination. Set Nest's `forceCloseConnections` to `true` for immediate termination. Long-running HTTP requests need their own deadlines.
+
+### Authorize connections
+
+`authorize` runs before every WebSocket upgrade, on the shared port and on separate gateway ports. Return `{ identity }` to accept the connection or a `Response` to reject it.
+
+```ts
+import { JwtService } from '@nestjs/jwt';
+import { BunWsAdapter } from 'nestjs-bun/ws';
+import type { BunWsAuthorize } from 'nestjs-bun/ws';
+
+type User = { id: string; admin: boolean };
+
+const jwt = app.get(JwtService);
+const origins = new Set(['https://app.example.com']);
+
+const authorize: BunWsAuthorize<User> = async (request, { path }) => {
+  // Browsers do not apply CORS to WebSockets. This prevents cross-site hijacking of cookie sessions.
+  if (!origins.has(request.headers.get('origin') ?? '')) {
+    return new Response('Origin refused', { status: 403 });
+  }
+  const token = new Bun.CookieMap(request.headers.get('cookie') ?? '').get('access_token');
+  if (!token) return new Response(null, { status: 401 });
+  let user: User;
+  try {
+    const claims = await jwt.verifyAsync<{ sub: string; admin?: boolean }>(token);
+    user = { id: claims.sub, admin: claims.admin === true };
+  } catch {
+    return new Response(null, { status: 401 });
+  }
+  if (path === '/admin' && !user.admin) return new Response(null, { status: 403 });
+  return { identity: user };
+};
+
+app.useWebSocketAdapter(new BunWsAdapter(app, { authorize }));
+```
+
+Read the identity in `handleConnection` and message handlers by typing the client as `BunWsClient<User>` and using `client.identity`.
+
+The second argument contains the normalized gateway `path`, its declared `port` (0 for the shared listener), the socket's `remoteAddress` and an abort `signal`. Behind a reverse proxy, `remoteAddress` is the proxy. Pass `signal` to database or HTTP calls so they stop when the client disconnects or the check times out.
+
+`identity` must be an object. For checks without a user, return a value such as `{ identity: { anonymous: true } }`. Rejections need status 300 or higher and a new `Response` each time. Errors and invalid results are logged and return an empty 500. Checks that exceed `authorizeTimeoutMs` (5 seconds by default) return 503. Keep that limit below the listener's idle timeout, which is 10 seconds by default. Pending checks have no count limit, so rate limit handshakes at your proxy.
+
+One `authorize` function covers all gateways. Use `path` and `port` to apply different rules. Ordinary HTTP requests on the same path do not run it. Separate gateway ports open before Nest runs `onModuleInit`, so they return 503 until the application is initialized.
+
+`beginDrain()` refuses new and pending handshakes on every port when `authorize` is set, and `waitForDispatches()` includes running checks. `app.close()` waits for them up to `authorizeTimeoutMs`, unless `forceCloseConnections` is `true`.
 
 ### Acknowledgments
 
@@ -360,6 +412,8 @@ Register each Redis connection name only once per Nest application, including th
 
 Use `await pubSub.psubscribe('users.*', (message, channel, pattern) => …)` to subscribe to a Redis glob. The third argument to the handler is the matched pattern, and the returned function unsubscribes that listener. The pattern socket opens on first use and resubscribes after reconnecting. When constructing `RedisPubSub` directly, pass the publisher's endpoint as the second argument, `new RedisPubSub(client, { url, options })`. If your app changes the host or port in `REDIS_URL` or `VALKEY_URL` after startup, pass `url` explicitly so the publisher and subscriber use the same endpoint.
 
+Bun stops reconnecting after `maxRetries` attempts, 20 by default. After a longer outage the client stays disconnected until the process restarts. For a long-running service, set `options: { maxRetries: 2_147_483_647 }`. With `enableOfflineQueue: false`, commands fail at once while Redis is unreachable. In that case await `redis.connect()` in `onModuleInit` before the first command.
+
 ## Redis transport
 
 ```sh
@@ -467,7 +521,9 @@ await Bun.s3.write('reports/summary.json', JSON.stringify(summary));
 
 ## Compatibility limits
 
-The request and response wrappers support connect-style middleware that uses headers and basic reply helpers. Helmet and cookie-parser are covered by integration tests. Middleware requiring Node request streams or response finish events, including multer, compression, passport sessions, and Swagger UI's Express integration, needs a different adapter.
+The response wrapper supports connect-style middleware that listens for `finish` and `close` or replaces `writeHead`, `write` and `end`. Integration tests on Nest 11 and 12 cover Helmet, cookie-parser, `@nestjs/swagger`, `@nestjs/passport` with local, JWT and session login, express-session, compression, `@nestjs/throttler` and nestjs-pino. For a complete body, `finish` means the body was handed to Bun. Middleware mounted on a path sees the full `req.url` and `req.path`.
+
+Middleware that reads the Node request stream does not work. This includes multer and proxy middleware. Use `nestjs-bun/multipart` for uploads. `@nestjs/apollo` rejects adapters it does not know, so queries and mutations need a [small driver subclass](MIGRATING-FROM-NODE.md#graphql). GraphQL subscriptions are not supported.
 
 JSON replies use Bun's `application/json;charset=utf-8` (no space before `charset`); compare media types rather than exact header strings.
 

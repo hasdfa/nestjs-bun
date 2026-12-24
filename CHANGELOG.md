@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.2.0
+
+- Add `authorize` to `BunWsAdapter`. It checks WebSocket handshakes before the upgrade, with a chosen rejection status, a timeout and a typed `client.identity`.
+- Support Node response events and middleware that replaces `writeHead`, `write` or `end`. Swagger UI, express-session, Passport sessions, compression and nestjs-pino now work on Nest 11 and 12.
+- Add `res.write()`, `res.writeHead()`, `res.type()`, `res.redirect(url)`, `req.path` and `req.connection`.
+- Send every kind of reply through a replaced `res.end`. Previously JSON and streamed replies bypassed it. `res.end()` now also closes a stream started through `res.raw`, where it did nothing before.
+- Warn at startup when a gateway sets `verifyClient` or `allowRequest` and an early Nest 11 release would ignore it.
+- Connect the first `RedisPubSub` subscription when `enableOfflineQueue` is `false`.
+- Restore the `error` text in upload error replies on Nest 11, and warn when `useBodyParser()` gets an unsupported type.
+- Add a guide for moving from Express or Fastify, and an example application tested end to end in Docker.
+
 ## 1.1.1
 
 - Cache route candidates for native GET requests and speed up routes with a single trailing parameter.

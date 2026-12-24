@@ -12,5 +12,5 @@
     "noEmit": true
   },
   "include": ["src", "test", "bench"],
-  "exclude": ["test/compat"]
+  "exclude": ["test/compat", "test/ecosystem"]
 }

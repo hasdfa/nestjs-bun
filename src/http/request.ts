@@ -21,6 +21,14 @@ class RequestSocket extends EventEmitter {
     return this.server?.requestIP(this.request)?.address;
   }
 
+  get remotePort() {
+    return this.server?.requestIP(this.request)?.port;
+  }
+
+  get encrypted() {
+    return this.request.url.startsWith('https:');
+  }
+
   get destroyed() {
     return this.request.signal.aborted;
   }
@@ -73,6 +81,11 @@ export function originalUrl(url: string) {
   return path === -1 ? '/' : url.slice(path);
 }
 
+// Middleware written for earlier versions may assign these properties itself.
+function shadow(target: object, name: string, value: unknown) {
+  Object.defineProperty(target, name, { value, writable: true, configurable: true, enumerable: true });
+}
+
 export const hasNativeFraming = Symbol('request arrived through Bun.serve');
 
 export class BunRequestWrapper {
@@ -123,6 +136,13 @@ export class BunRequestWrapper {
     return this.#query = parse(index === -1 ? '' : this.originalUrl.slice(index + 1));
   }
 
+  get path() {
+    const index = this.url.indexOf('?');
+    return index === -1 ? this.url : this.url.slice(0, index);
+  }
+
+  set path(value: string) { shadow(this, 'path', value); }
+
   get hostname() {
     if (this.#hostname !== undefined) return this.#hostname;
     const authority = this.headers.host;
@@ -160,4 +180,8 @@ export class BunRequestWrapper {
   get socket() {
     return this.#socket ??= new RequestSocket(this.native, this.server);
   }
+
+  get connection() { return this.socket; }
+
+  set connection(value: RequestSocket) { shadow(this, 'connection', value); }
 }

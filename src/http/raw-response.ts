@@ -2,8 +2,11 @@ import { finished, Writable } from 'node:stream';
 import type { Readable } from 'node:stream';
 import type { BunResponseWrapper } from './response.js';
 
-type NodeHeaders = Record<string, string | number | readonly string[] | undefined>;
-type WriteCallback = (error?: Error | null) => void;
+export type NodeHeaders = Record<string, string | number | readonly string[] | undefined>;
+export type WriteCallback = (error?: Error | null) => void;
+
+export const deliver = Symbol('deliver native response');
+export const delivered = Symbol('native response delivered');
 
 export function prepareStreamError(response: BunResponseWrapper) {
   for (const name of [
@@ -18,8 +21,10 @@ export class BunRawResponse extends Writable {
   #writing?: WriteCallback;
   #source?: Readable;
   #ending = false;
+  /** Whether this stream, rather than a complete body, answers the request. */
+  streaming = false;
 
-  constructor(private readonly response: BunResponseWrapper) {
+  constructor(protected readonly response: BunResponseWrapper) {
     super();
     this.on('error', () => {});
     this.on('pipe', (source: Readable) => { this.#source = source; });
@@ -44,11 +49,12 @@ export class BunRawResponse extends Writable {
   }
 
   flushHeaders() {
-    if (this.headersSent) return;
+    if (this.response[delivered]) return;
     if (!this.response.canSendBody) {
-      this.response.commit();
+      this.response[deliver]();
       return;
     }
+    this.streaming = true;
     const stream = new ReadableStream<Uint8Array>({
       start: controller => { this.#controller = controller; },
       pull: () => { this.completeWrite(); },
@@ -57,7 +63,7 @@ export class BunRawResponse extends Writable {
         this.destroy(new Error('Response body cancelled'));
       },
     });
-    this.response.commit(stream);
+    this.response[deliver](stream);
   }
 
   override _write(chunk: Buffer, _encoding: BufferEncoding, callback: WriteCallback) {
@@ -101,16 +107,16 @@ export class BunRawResponse extends Writable {
   }
 
   override _final(callback: WriteCallback) {
-    if (!this.headersSent) this.response.commit();
+    if (!this.response[delivered]) this.response[deliver]();
     this.#controller?.close();
     this.#controller = undefined;
     callback();
   }
 
   override _destroy(error: Error | null, callback: WriteCallback) {
-    if (!this.headersSent) {
+    if (!this.response[delivered]) {
       prepareStreamError(this.response);
-      this.response.status(500).end();
+      this.response.status(500)[deliver]();
     }
     const failure = error ?? new Error('Response body closed');
     this.#controller?.error(failure);
@@ -123,5 +129,44 @@ export class BunRawResponse extends Writable {
     const callback = this.#writing;
     this.#writing = undefined;
     callback?.(error);
+  }
+}
+
+/** Sends raw writes through the response methods that middleware has replaced. */
+export class HookedRawResponse extends BunRawResponse {
+  #stalled?: WriteCallback;
+
+  constructor(response: BunResponseWrapper) {
+    super(response);
+    // One lasting listener: compression moves drain to its own stream, where once() cannot remove itself.
+    response.on('drain', () => {
+      const callback = this.#stalled;
+      this.#stalled = undefined;
+      callback?.();
+    });
+    response.once('close', () => this.destroy());
+  }
+
+  override writeHead(statusCode: number, headers?: NodeHeaders) {
+    this.response.writeHead(statusCode, headers);
+    this.flushHeaders();
+    return this;
+  }
+
+  override flushHeaders() { this.response.flushHeaders(); }
+
+  override _write(chunk: Buffer, _encoding: BufferEncoding, callback: WriteCallback) {
+    if (this.response.write(chunk) === false) this.#stalled = callback;
+    else callback();
+  }
+
+  override _final(callback: WriteCallback) {
+    this.response.end();
+    callback();
+  }
+
+  override _destroy(error: Error | null, callback: WriteCallback) {
+    if (!this.writableFinished) this.response.destroy(error ?? undefined);
+    callback(error);
   }
 }

@@ -1,12 +1,38 @@
+import { EventEmitter } from 'node:events';
 import { addAbortSignal, Readable } from 'node:stream';
-import type { ReadableStreamDefaultReader } from 'node:stream/web';
+import { pipeline } from 'node:stream/promises';
+import type { ReadableStream as NodeReadableStream, ReadableStreamDefaultReader } from 'node:stream/web';
 import type { StreamableFile } from '@nestjs/common';
-import { BunRawResponse, prepareStreamError } from './raw-response.js';
+import { BunRawResponse, HookedRawResponse, deliver, delivered, prepareStreamError } from './raw-response.js';
+import type { NodeHeaders, WriteCallback } from './raw-response.js';
 
 type SingleHeader = { name: string; value: string };
 type HeaderValue = string | number | readonly string[];
+type Listener = Parameters<EventEmitter['on']>[1];
+type NodeState = { headWritten?: boolean; observed?: boolean; closed?: boolean; raw?: HookedRawResponse };
 const jsonContentType = 'application/json;charset=utf-8';
 
+// Bun.serve answers file ranges itself, but only for a file it receives as the whole body.
+function selectRange(res: BunResponseWrapper, file: Blob, headers: Headers) {
+  const match = /^bytes=(\d*)-(\d*)$/.exec(headers.get('range') ?? '');
+  if (!match || match[0] === 'bytes=-' || headers.has('if-range')) return file;
+  const { size } = file;
+  const [, first, last] = match;
+  if (first && last && Number(last) < Number(first)) return file;
+  const start = first ? Number(first) : Math.max(0, size - Number(last));
+  if (start >= size) {
+    res.status(416).setHeader('content-range', `bytes */${size}`);
+    return new Blob();
+  }
+  const end = first && last ? Math.min(Number(last), size - 1) : size - 1;
+  res.status(206).setHeader('content-range', `bytes ${start}-${end}/${size}`);
+  return file.slice(start, end + 1, file.type);
+}
+
+/** Emits Node's `drain`, `finish` and `close` once something listens for them. */
+// oxlint-disable-next-line typescript/no-unsafe-declaration-merging -- the prototype is linked below
+export interface BunResponseWrapper extends EventEmitter {}
+// oxlint-disable-next-line typescript/no-unsafe-declaration-merging
 export class BunResponseWrapper {
   statusCode = 200;
   #headers?: Headers;
@@ -16,6 +42,8 @@ export class BunResponseWrapper {
   #resolve?: (response: Response) => void;
   #raw?: BunRawResponse;
   #implicitJsonType = false;
+  // Allocated only for middleware that uses the Node response API.
+  #node?: NodeState;
 
   constructor(
     private readonly method: string,
@@ -27,13 +55,63 @@ export class BunResponseWrapper {
     return this.source instanceof Request ? this.source.signal : this.source;
   }
 
-  get raw() {
+  get raw(): BunRawResponse {
+    if (!this.hooked) return this.sink;
+    const node = this.#node ??= {};
+    return node.raw ??= this.abortable(new HookedRawResponse(this));
+  }
+
+  private get sink() {
     if (!this.#raw) {
-      this.#raw = new BunRawResponse(this);
-      const signal = this.signal;
-      if (signal) addAbortSignal(signal, this.#raw);
+      this.#raw = this.abortable(new BunRawResponse(this));
+      if (this.#node?.observed) this.forward(this.#raw);
     }
     return this.#raw;
+  }
+
+  private abortable<T extends BunRawResponse>(raw: T) {
+    const signal = this.signal;
+    return signal ? addAbortSignal(signal, raw) : raw;
+  }
+
+  // Middleware such as compression and express-session replaces these methods to intercept the body.
+  private get hooked() {
+    return this.writeHead !== prototype.writeHead || this.end !== prototype.end || this.write !== prototype.write;
+  }
+
+  on(event: string | symbol, listener: Listener) {
+    EventEmitter.prototype.on.call(this, event, listener);
+    const node = this.#node ??= {};
+    if (node.observed) return this;
+    node.observed = true;
+    this.signal?.addEventListener('abort', () => this.closed(), { once: true });
+    if (this.#raw) this.forward(this.#raw);
+    if (this.writableEnded) this.completed();
+    return this;
+  }
+
+  addListener(event: string | symbol, listener: Listener) {
+    return this.on(event, listener);
+  }
+
+  private forward(raw: BunRawResponse) {
+    raw.on('drain', () => this.emit('drain'));
+    raw.once('finish', () => { if (raw.streaming) this.emit('finish'); });
+    raw.once('close', () => { if (raw.streaming) this.closed(); });
+  }
+
+  // Bun does not report when a complete body has been sent, so finish means it was handed over.
+  private completed() {
+    process.nextTick(() => {
+      if (!this.#node?.closed) this.emit('finish');
+      this.closed();
+    });
+  }
+
+  private closed() {
+    if (this.#node!.closed) return;
+    this.#node!.closed = true;
+    this.emit('close');
   }
 
   get destroyed() {
@@ -41,7 +119,27 @@ export class BunResponseWrapper {
   }
 
   get headersSent() {
+    return this.#response !== undefined || this.#node?.headWritten === true;
+  }
+
+  get [delivered]() {
     return this.#response !== undefined;
+  }
+
+  // express-session reads Node's private header state.
+  get _header() {
+    return this.headersSent;
+  }
+
+  _implicitHeader() {
+    this.writeHead(this.statusCode);
+  }
+
+  get writableEnded() {
+    const raw = this.#raw;
+    if (!raw?.streaming) return this.#response !== undefined;
+    // Nest ends an SSE response when the client leaves, which must not count as completion.
+    return raw.writableEnded && (raw.writableFinished || !this.destroyed);
   }
 
   result(): Response | Promise<Response> {
@@ -89,8 +187,19 @@ export class BunResponseWrapper {
     return this;
   }
 
-  getHeader(name: string) {
-    return this.headers?.get(name) ?? undefined;
+  /** After middleware has replaced `writeHead` or `end`, repeated Set-Cookie fields are an array as in Node. */
+  getHeader(name: string): string | undefined {
+    const value = this.headers?.get(name) ?? undefined;
+    if (value !== undefined && name.toLowerCase() === 'set-cookie' && this.hooked) {
+      const cookies = this.#headers!.getSetCookie();
+      if (cookies.length > 1) return cookies as unknown as string;
+    }
+    return value;
+  }
+
+  type(type: string) {
+    const value = type.includes('/') ? type : Bun.file('file.' + type).type;
+    return this.setHeader('content-type', /^text\/[^;]+$/.test(value) ? value + ';charset=utf-8' : value);
   }
 
   removeHeader(name: string) {
@@ -110,15 +219,70 @@ export class BunResponseWrapper {
     return this.method !== 'HEAD' && this.statusCode !== 204 && this.statusCode !== 205 && this.statusCode !== 304;
   }
 
-  commit(body?: BodyInit | null) {
-    if (!this.headersSent) {
-      const payload = this.canSendBody ? body : null;
-      if (this.statusCode === 200 && !this.#headers && !this.#implicitJsonType && typeof payload === 'string') {
-        return this.finish(new Response(payload), this.#single);
-      }
-      return this.finish(new Response(payload, { status: this.statusCode, headers: this.headers }));
+  writeHead(statusCode: number, message?: string | NodeHeaders, headers?: NodeHeaders) {
+    this.statusCode = statusCode;
+    for (const [name, value] of Object.entries((typeof message === 'string' ? headers : message) ?? {})) {
+      if (value !== undefined) this.setHeader(name, value);
     }
+    (this.#node ??= {}).headWritten = true;
     return this;
+  }
+
+  flushHeaders() {
+    if (!this.headersSent) this.writeHead(this.statusCode);
+    this.sink.flushHeaders();
+  }
+
+  write(chunk: string | Uint8Array, encoding?: BufferEncoding | WriteCallback, callback?: WriteCallback): boolean {
+    if (!this.headersSent) this.writeHead(this.statusCode);
+    return this.sink.write(chunk, encoding as BufferEncoding, callback);
+  }
+
+  destroy(error?: Error) {
+    if (!this.#response || this.#raw?.streaming) this.sink.destroy(error);
+    return this;
+  }
+
+  commit(body?: BodyInit | null) {
+    if (this.#response) return this;
+    if (this.hooked) this.replay(body);
+    else if (this.#node?.observed && body instanceof ReadableStream && this.canSendBody) this.stream(body);
+    else this[deliver](body);
+    return this;
+  }
+
+  // Passes a native body through the replaced write() and end().
+  private replay(body?: BodyInit | null) {
+    if (body == null || !this.canSendBody) return void this.end();
+    if (typeof body === 'string') {
+      if (this.getHeader('content-type') === undefined) this.setHeader('content-type', 'text/plain;charset=utf-8');
+      return void this.end(body);
+    }
+    if (body instanceof Uint8Array) return void this.end(body as Uint8Array<ArrayBuffer>);
+    if (body instanceof ReadableStream) return this.stream(body);
+    if (body instanceof Blob) {
+      if (this.statusCode === 200 && this.source instanceof Request) body = selectRange(this, body, this.source.headers);
+      this.setHeader('content-length', body.size);
+    }
+    const { headers, body: stream } = new Response(body);
+    const type = headers.get('content-type');
+    if (type && this.getHeader('content-type') === undefined) this.setHeader('content-type', type);
+    if (stream) this.stream(stream);
+    else this.end();
+  }
+
+  private stream(body: ReadableStream) {
+    this.flushHeaders();
+    // A failure or disconnect destroys both sides, and the response reports it as close.
+    void pipeline(Readable.fromWeb(body as unknown as NodeReadableStream), this.raw).catch(() => undefined);
+  }
+
+  [deliver](body?: BodyInit | null) {
+    const payload = this.canSendBody ? body : null;
+    if (this.statusCode === 200 && !this.#headers && !this.#implicitJsonType && typeof payload === 'string') {
+      return this.finish(new Response(payload), this.#single);
+    }
+    return this.finish(new Response(payload, { status: this.statusCode, headers: this.headers }));
   }
 
   private finish(response: Response, single?: SingleHeader) {
@@ -133,16 +297,25 @@ export class BunResponseWrapper {
     }
     this.#response = response;
     this.#resolve?.(response);
+    if (this.#node?.observed && !this.#raw?.streaming) this.completed();
     return this;
   }
 
-  end(body?: string | Uint8Array<ArrayBuffer>) {
-    return this.commit(body);
+  end(body?: string | Uint8Array<ArrayBuffer> | WriteCallback | null, encoding?: BufferEncoding | WriteCallback, callback?: WriteCallback): this {
+    if (typeof body === 'function') return this.end(undefined, undefined, body);
+    if (typeof encoding === 'function') return this.end(body, undefined, encoding);
+    if (callback) this.once('finish', callback);
+    if (this.#response) {
+      if (this.#raw?.streaming) this.#raw.end(body ?? undefined, encoding);
+      return this;
+    }
+    if (!this.headersSent && this.hooked) this.writeHead(this.statusCode);
+    return this[deliver](typeof body === 'string' && encoding ? Buffer.from(body, encoding) : body);
   }
 
   send(body?: unknown) {
     if (body == null) return this.end();
-    if (typeof body === 'string') return this.end(body);
+    if (typeof body === 'string') return this.commit(body);
     if (Buffer.isBuffer(body)) {
       if (!this.getHeader('content-type')) this.setHeader('content-type', 'application/octet-stream');
       return this.commit(body as Buffer<ArrayBuffer>);
@@ -153,7 +326,7 @@ export class BunResponseWrapper {
   json(body: unknown) {
     const type = this.#single && this.#single.name.toLowerCase() !== 'content-type'
       ? undefined : this.getHeader('content-type');
-    if (type === undefined && this.defaultJsonType === undefined && !this.headersSent && this.canSendBody &&
+    if (type === undefined && this.defaultJsonType === undefined && !this.headersSent && this.canSendBody && !this.hooked &&
       body !== undefined && typeof body !== 'symbol' && typeof body !== 'function') {
       this.#implicitJsonType = true;
       const status = this.statusCode;
@@ -250,7 +423,14 @@ export class BunResponseWrapper {
     }));
   }
 
-  redirect(code: number, url: string) {
-    return this.status(code).setHeader('location', url).end();
+  redirect(url: string): this;
+  redirect(code: number, url: string): this;
+  redirect(code: number | string, url?: string) {
+    if (typeof code === 'string') return this.redirect(302, code);
+    return this.status(code).setHeader('location', url!).end();
   }
 }
+
+// Inheriting without the EventEmitter constructor keeps listener storage lazy.
+Object.setPrototypeOf(BunResponseWrapper.prototype, EventEmitter.prototype);
+const prototype = BunResponseWrapper.prototype;

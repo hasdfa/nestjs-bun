@@ -1,4 +1,5 @@
 import { Logger } from '@nestjs/common';
+import type { INestApplication } from '@nestjs/common';
 import { trackDispatch } from '../http/server-shim.js';
 import type { BunHttpServer } from '../http/server-shim.js';
 import type { BunUpgrade, BunWsOptions } from '../http/upgrade.js';
@@ -14,7 +15,7 @@ function identityOf(result: unknown) {
   if (typeof identity === 'object' && identity !== null && !(identity instanceof Promise)) return identity;
 }
 
-export function authorizer({ authorize, authorizeTimeoutMs = 5_000 }: BunWsOptions, http?: BunHttpServer) {
+export function authorizer({ authorize, authorizeTimeoutMs = 5_000 }: BunWsOptions, http?: BunHttpServer, app?: INestApplication) {
   if (typeof authorize !== 'function') throw new TypeError('authorize must be a function');
   if (!Number.isInteger(authorizeTimeoutMs) || authorizeTimeoutMs < 1 || authorizeTimeoutMs > 2_147_483_647) {
     throw new RangeError('authorizeTimeoutMs must be an integer from 1 to 2147483647');
@@ -61,8 +62,11 @@ export function authorizer({ authorize, authorizeTimeoutMs = 5_000 }: BunWsOptio
     }
   }
 
+  // Nest opens separate ports before it runs onModuleInit. This flag is protected in its types.
+  const starting = () => (app as { isInitialized?: boolean } | undefined)?.isInitialized === false;
+
   return (gate: BunWsServer, path: string, port: number, request: Request, server: Bun.Server<BunUpgrade>) => {
-    if (gate[isClosing] || http?.draining) return refuse(503);
+    if (starting() || gate[isClosing] || http?.draining) return refuse(503);
     const pending = handshake(gate, path, port, request, server);
     gate[handshakes].add(pending);
     void pending.then(() => gate[handshakes].delete(pending));

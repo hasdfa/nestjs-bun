@@ -56,19 +56,22 @@ export class BunWsAdapter extends AbstractWsAdapter<BunWsServer, BunWsClient, Ga
     }
     // An explicit undefined is probably a wiring mistake, so it must not disable the check.
     if (options && 'authorize' in options) {
-      this.authorize = authorizer(options, this.http);
-      if (app) this.refuseGatewayChecks(app);
+      this.authorize = authorizer(options, this.http, app);
     }
+    if (app) this.reportGatewayChecks(app);
   }
 
   // Nest 11 ignores the options of a second gateway on the same path, so create() never sees them.
-  private refuseGatewayChecks(app: INestApplication) {
+  private reportGatewayChecks(app: INestApplication) {
     for (const module of app.get(ModulesContainer).values()) {
       for (const { metatype } of module.providers.values()) {
         if (!metatype || !Reflect.hasMetadata(GATEWAY_METADATA, metatype)) continue;
         const gateway = Reflect.getMetadata(GATEWAY_OPTIONS, metatype) as Record<string, unknown> | undefined;
         const check = connectionChecks.find(key => gateway?.[key] != null);
-        if (check) refuseCheck(check);
+        if (!check) continue;
+        if (this.authorize) refuseCheck(check);
+        // Throwing here would stop 1.x applications that start today.
+        this.logger.warn(`${metatype.name} sets ${check}, which BunWsAdapter never runs. Use the authorize option of BunWsAdapter instead.`);
       }
     }
   }

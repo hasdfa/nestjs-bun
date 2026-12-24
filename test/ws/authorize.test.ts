@@ -394,6 +394,42 @@ test.each(['verifyClient', 'allowRequest'])('%s on a second gateway sharing a pa
   expect(() => new BunWsAdapter(app, { authorize: () => ({ identity: {} }) })).toThrow(`does not support ${option}. Use the authorize option`);
 });
 
+test('a separate port refuses handshakes until the application is initialized', async () => {
+  let ready = false;
+  const early: number[] = [];
+  const checks: boolean[] = [];
+  @Injectable()
+  class Sessions {
+    async onModuleInit() {
+      early.push((await handshake(`http://127.0.0.1:${separatePort}/events`)).status);
+      ready = true;
+    }
+  }
+  const { url } = await start('separate', () => {
+    checks.push(ready);
+    return { identity: { id: 'a' } };
+  }, { providers: [Sessions] });
+  expect(early).toEqual([503]);
+  const { socket, whoami } = await open(url + '/events');
+  expect(await whoami()).toBe('a');
+  expect(checks).toEqual([true]);
+  socket.close();
+});
+
+test.each(['verifyClient', 'allowRequest'])('%s is reported when authorize is not configured', async option => {
+  @WebSocketGateway({ path: '/events' })
+  class First {}
+  @WebSocketGateway({ path: '/events', [option]: () => false })
+  class Second {}
+  @Module({ providers: [First, Second] })
+  class App {}
+  const app = await create(App);
+  new BunWsAdapter(app);
+  expect(warnings.mock.calls.map(([message]) => message)).toEqual([
+    `Second sets ${option}, which BunWsAdapter never runs. Use the authorize option of BunWsAdapter instead.`,
+  ]);
+});
+
 test('the hook type requires an awaited object identity', () => {
   const user = undefined as User | undefined;
   // @ts-expect-error A lookup that can miss must be handled before accepting.

@@ -62,6 +62,37 @@ test('named and asynchronous Redis injection, pub/sub handler errors, and shutdo
   await expect(otherPubSub.connect()).rejects.toThrow('closed');
 });
 
+test('the first subscription connects when the offline queue is disabled', async () => {
+  const url = redisUrl();
+  const options = { enableOfflineQueue: false };
+  const client = new Bun.RedisClient(url, options);
+  const pubSub = new RedisPubSub(client, { url, options });
+  const received = Promise.withResolvers<string>();
+  try {
+    await pubSub.subscribe('unqueued', received.resolve);
+    await client.connect();
+    expect(await client.publish('unqueued', 'hello')).toBe(1);
+    expect(await received.promise).toBe('hello');
+  } finally {
+    await pubSub.close();
+    client.close();
+  }
+});
+
+test('closing pub/sub ends a first subscription that cannot connect', async () => {
+  const unused = Bun.listen({ hostname: '127.0.0.1', port: 0, socket: { data() {} } });
+  const url = `redis://127.0.0.1:${unused.port}`;
+  unused.stop(true);
+  const options = { enableOfflineQueue: false, maxRetries: 2_147_483_647 };
+  const client = new Bun.RedisClient(url, options);
+  const pubSub = new RedisPubSub(client, { url, options });
+  const subscribed = pubSub.subscribe('unreachable', () => {}).then(() => 'subscribed', () => 'rejected');
+  await Bun.sleep(20);
+  await pubSub.close();
+  client.close();
+  expect(await subscribed).toBe('rejected');
+}, 3000);
+
 test('pattern listeners receive the concrete channel and share one subscription', async () => {
   const url = redisUrl();
   const client = new Bun.RedisClient(url);

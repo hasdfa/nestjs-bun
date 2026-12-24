@@ -14,6 +14,7 @@ export class RedisPubSub {
   private patterns?: PatternSubscriber;
   private subscriptionQueue = Promise.resolve();
   private closed = false;
+  private subscriberConnected = false;
 
   constructor(
     private readonly publisher: Bun.RedisClient,
@@ -29,11 +30,11 @@ export class RedisPubSub {
         throw new Error('Redis pub/sub is closed');
       }
       // Duplicating an idle publisher produces a lazy subscriber.
-      let connected = client.connected;
+      this.subscriberConnected = client.connected;
       client.onconnect = () => {
         if (this.closed) return;
-        if (!connected) {
-          connected = true;
+        if (!this.subscriberConnected) {
+          this.subscriberConnected = true;
           return;
         }
         const restored = this.serializeSubscription(async () => {
@@ -55,7 +56,14 @@ export class RedisPubSub {
   }
 
   subscribe(channel: string, handler: Listener) {
-    return this.register(() => this.connect(), channel, handler, this.channels);
+    return this.register(() => this.connectSubscriber(), channel, handler, this.channels);
+  }
+
+  private async connectSubscriber() {
+    const client = await this.connect();
+    // Without an offline queue, the first command cannot open the lazy connection itself.
+    if (!this.subscriberConnected && this.connection?.options?.enableOfflineQueue === false) await client.connect();
+    return client;
   }
 
   async connectPatterns() {

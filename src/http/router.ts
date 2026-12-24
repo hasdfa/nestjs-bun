@@ -3,6 +3,7 @@ import { LegacyRouteConverter } from '@nestjs/core/router/legacy-route-converter
 import { match, parse, pathToRegexp } from 'path-to-regexp';
 import type { BodyParser } from './body-parser.js';
 import { hasNativeFraming, type BunRequestWrapper } from './request.js';
+import { deliver, delivered, prepareStreamError } from './raw-response.js';
 import type { BunResponseWrapper } from './response.js';
 
 type Params = BunRequestWrapper['params'];
@@ -243,8 +244,20 @@ class Dispatch {
 
   fail(error: unknown) {
     const { req, res } = this;
-    if (res.headersSent) return;
-    const fallback = () => { if (!res.headersSent) res.status(500).end(); };
+    if (res[delivered]) return;
+    const fallback = () => {
+      if (res[delivered]) return;
+      try {
+        if (!res.headersSent) res.status(500);
+        res.end();
+      } catch {
+        if (res[delivered]) return;
+        // Middleware's own end() or writeHead() is what failed, so answer without it.
+        prepareStreamError(res);
+        res.statusCode = 500;
+        res[deliver]();
+      }
+    };
     if (!this.router.onError) return fallback();
     try {
       const result = this.router.onError(error, req, res, fallback);
@@ -256,14 +269,15 @@ class Dispatch {
 
   resume(error?: unknown) {
     const { res, candidates } = this;
-    if (res.headersSent) return;
+    // Middleware may write the head and leave the body to a later handler.
+    if (res[delivered]) return;
     if (error != null) return this.fail(error);
     while (this.index < candidates.length) {
       const layer = candidates[this.index++];
       if (layer.kind === 'parser') {
         this.req.params = undefined;
         try {
-          if (layer.parser.start(this.req, this) || res.headersSent) return;
+          if (layer.parser.start(this.req, this) || res[delivered]) return;
         } catch (cause) {
           return this.fail(cause);
         }
@@ -286,9 +300,8 @@ class Dispatch {
     }
     if (this.rejectedLength) {
       if (this.router.onError) return this.fail(new HttpException('URI Too Long', 414));
-      res.status(414).end();
-    } else if (this.router.notFound) this.invoke(this.router.notFound);
-    else res.status(404).end();
+      this.invoke(() => { res.status(414).end(); });
+    } else this.invoke(this.router.notFound ?? (() => { res.status(404).end(); }));
   }
 
   private invoke(fn: Handler) {

@@ -11,8 +11,10 @@ const refuse = (status: number) => new Response(null, { status });
 function identityOf(result: unknown) {
   if (typeof result !== 'object' || result === null || !('identity' in result)) return;
   const { identity } = result;
-  // A promise here means a missing await, so the identity was never verified.
-  if (typeof identity === 'object' && identity !== null && !(identity instanceof Promise)) return identity;
+  // A promise or lazy query here means a missing await, so the identity was never verified.
+  if (typeof identity !== 'object' || identity === null) return;
+  if ('then' in identity && typeof identity.then === 'function') return;
+  return identity;
 }
 
 export function authorizer({ authorize, authorizeTimeoutMs = 5_000 }: BunWsOptions, http?: BunHttpServer, app?: INestApplication) {

@@ -81,6 +81,20 @@ export class BunResponseWrapper {
 
   on(event: string | symbol, listener: Listener) {
     EventEmitter.prototype.on.call(this, event, listener);
+    return this.observe();
+  }
+
+  prependListener(event: string | symbol, listener: Listener) {
+    EventEmitter.prototype.prependListener.call(this, event, listener);
+    return this.observe();
+  }
+
+  prependOnceListener(event: string | symbol, listener: Listener) {
+    EventEmitter.prototype.prependOnceListener.call(this, event, listener);
+    return this.observe();
+  }
+
+  private observe() {
     const node = this.#node ??= {};
     if (node.observed) return this;
     node.observed = true;
@@ -149,7 +163,8 @@ export class BunResponseWrapper {
   }
 
   status(code: number) {
-    this.statusCode = code;
+    // As in Node, writeHead() fixes the status. Nest sets its own before every handler reply.
+    if (!this.#node?.headWritten) this.statusCode = code;
     return this;
   }
 
@@ -304,7 +319,10 @@ export class BunResponseWrapper {
   end(body?: string | Uint8Array<ArrayBuffer> | WriteCallback | null, encoding?: BufferEncoding | WriteCallback, callback?: WriteCallback): this {
     if (typeof body === 'function') return this.end(undefined, undefined, body);
     if (typeof encoding === 'function') return this.end(body, undefined, encoding);
-    if (callback) this.once('finish', callback);
+    if (callback) {
+      if (this.#node?.closed) process.nextTick(callback);
+      else this.once('finish', callback);
+    }
     if (this.#response) {
       if (this.#raw?.streaming) this.#raw.end(body ?? undefined, encoding);
       return this;

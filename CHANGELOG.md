@@ -6,6 +6,8 @@
 - Support Node response events and middleware that replaces `writeHead`, `write` or `end`. Swagger UI, express-session, Passport sessions, compression and nestjs-pino now work on Nest 11 and 12.
 - Add `res.write()`, `res.writeHead()`, `res.type()`, `res.redirect(url)`, `req.path` and `req.connection`.
 - Send every kind of reply through a replaced `res.end`. Previously JSON and streamed replies bypassed it. `res.end()` now also closes a stream started through `res.raw`, where it did nothing before.
+- Behind middleware that replaces `writeHead`, `write` or `end`, `getHeader('set-cookie')` returns an array when several cookies are set, as in Node.
+- Accept a status message in `res.raw.writeHead()`.
 - Warn at startup when a gateway sets `verifyClient` or `allowRequest` and an early Nest 11 release would ignore it.
 - Connect the first `RedisPubSub` subscription when `enableOfflineQueue` is `false`.
 - Restore the `error` text in upload error replies on Nest 11, and warn when `useBodyParser()` gets an unsupported type.

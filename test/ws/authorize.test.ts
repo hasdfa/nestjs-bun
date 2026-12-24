@@ -169,6 +169,8 @@ describe.each(['shared', 'separate'])('%s port', kind => {
       ['null identity', () => ({ identity: null })],
       ['boolean identity', () => ({ identity: true })],
       ['unawaited identity', () => ({ identity: Promise.resolve({ id: 'a' }) })],
+      // oxlint-disable-next-line unicorn/no-thenable -- lazy ORM queries look like this
+      ['unawaited query', () => ({ identity: { then(resolve: (user: null) => void) { resolve(null); } } })],
       ['200', () => new Response('secret')],
       ['101', () => new Response(null, { status: 101 })],
       ['network error', () => Response.error()],

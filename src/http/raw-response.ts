@@ -39,11 +39,8 @@ export class BunRawResponse extends Writable {
   setHeader(name: string, value: NonNullable<NodeHeaders[string]>) { this.response.setHeader(name, value); }
   getHeaders() { return this.response.getHeaders(); }
 
-  writeHead(statusCode: number, headers?: NodeHeaders) {
-    this.statusCode = statusCode;
-    for (const [name, value] of Object.entries(headers ?? {})) {
-      if (value !== undefined) this.setHeader(name, value);
-    }
+  writeHead(statusCode: number, message?: string | NodeHeaders, headers?: NodeHeaders) {
+    this.response.writeHead(statusCode, message, headers);
     this.flushHeaders();
     return this;
   }
@@ -116,7 +113,8 @@ export class BunRawResponse extends Writable {
   override _destroy(error: Error | null, callback: WriteCallback) {
     if (!this.response[delivered]) {
       prepareStreamError(this.response);
-      this.response.status(500)[deliver]();
+      this.response.statusCode = 500;
+      this.response[deliver]();
     }
     const failure = error ?? new Error('Response body closed');
     this.#controller?.error(failure);
@@ -145,12 +143,8 @@ export class HookedRawResponse extends BunRawResponse {
       callback?.();
     });
     response.once('close', () => this.destroy());
-  }
-
-  override writeHead(statusCode: number, headers?: NodeHeaders) {
-    this.response.writeHead(statusCode, headers);
-    this.flushHeaders();
-    return this;
+    // Nest 12 gives a held reply time to finish only when the raw response has its own end().
+    if (Object.hasOwn(response, 'end')) this.end = super.end.bind(this);
   }
 
   override flushHeaders() { this.response.flushHeaders(); }

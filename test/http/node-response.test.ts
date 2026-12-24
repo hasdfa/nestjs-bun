@@ -30,6 +30,7 @@ class Replies {
   @Get('head-only') @Header('x-kind', 'none') headOnly(@Res() res: BunResponseWrapper) { res.status(204).end(); }
   @Sse('sse') sse() { return of({ data: 'sse body' }); }
   @Sse('endless') endless() { return interval(5).pipe(map(data => ({ data }))); }
+  @Get('reply-then-throw') replyThenThrow(@Res() res: BunResponseWrapper) { res.end('saved'); throw new Error('late failure'); }
   @Get('slow') async slow() { await Bun.sleep(150); return 'late'; }
 }
 
@@ -257,4 +258,75 @@ test('request path and connection are readable and can be replaced', () => {
   req.path = '/other';
   Object.assign(req, { connection: { encrypted: false } });
   expect([req.path, req.connection.encrypted]).toEqual(['/other', false]);
+});
+
+test.each(['end', 'writeHead'] as const)('a replaced %s that always throws still answers with 500', async method => {
+  const adapter = new BunAdapter({ drainTimeoutMs: 5_000 });
+  const call = await serve((_req, res, next) => {
+    res[method] = () => { throw new Error('replacement failed'); };
+    next();
+  }, adapter);
+  for (const path of ['/json', '/error', '/missing']) {
+    const response = await call(path, { signal: AbortSignal.timeout(1_000) });
+    expect([path, response.status, await response.text()]).toEqual([path, 500, '']);
+  }
+  adapter.beginDrain();
+  await adapter.waitForDispatches();
+});
+
+test('a failure after writeHead ends the response', async () => {
+  const failures: Record<string, Handler> = {
+    next: (_req, res, next) => { res.writeHead(202); next(new Error('failed')); },
+    throw: (_req, res) => { res.writeHead(202); throw new Error('failed'); },
+    reject: async (_req, res) => { res.writeHead(202); throw new Error('failed'); },
+  };
+  for (const [name, middleware] of Object.entries(failures)) {
+    const call = await serve(middleware);
+    const response = await call('/json', { signal: AbortSignal.timeout(1_000) });
+    // Recent Nest 12 releases destroy an unfinished response instead of ending it.
+    expect([name, [202, 500].includes(response.status), await response.text()]).toEqual([name, true, '']);
+  }
+});
+
+test('a handler that fails after replying does not replace a reply that middleware is holding', async () => {
+  const call = await serve((_req, res, next) => {
+    const end = res.end;
+    let ended = false;
+    res.end = function (this: BunResponseWrapper, ...args: Parameters<typeof end>) {
+      if (ended) return this;
+      ended = true;
+      this.writeHead(this.statusCode);
+      setTimeout(() => end.apply(this, args), 30);
+      return this;
+    } as typeof end;
+    next();
+  });
+  const response = await call('/reply-then-throw', { signal: AbortSignal.timeout(1_000) });
+  expect([response.status, await response.text()]).toEqual([200, 'saved']);
+});
+
+test('a handler can finish a response whose head middleware wrote', async () => {
+  const call = await serve((_req, res, next) => { res.writeHead(202, { 'x-early': 'yes' }); next(); });
+  const response = await call('/blob', { signal: AbortSignal.timeout(1_000) });
+  expect([response.status, response.headers.get('x-early'), await response.text()]).toEqual([202, 'yes', 'blob body']);
+});
+
+test('prepended listeners and late end callbacks run', async () => {
+  const seen: string[] = [];
+  const res = new BunResponseWrapper('GET');
+  res.prependListener('finish', () => seen.push('finish'));
+  res.prependOnceListener('close', () => seen.push('close'));
+  res.end('x');
+  await Bun.sleep(1);
+  res.end(() => seen.push('late'));
+  await Bun.sleep(1);
+  expect(seen).toEqual(['finish', 'close', 'late']);
+});
+
+test('raw writeHead accepts a status message', async () => {
+  const res = new BunResponseWrapper('GET');
+  res.raw.writeHead(201, 'Created', { 'x-kind': 'raw' });
+  res.raw.end('body');
+  const response = await res.result();
+  expect([response.status, [...response.headers], await response.text()]).toEqual([201, [['x-kind', 'raw']], 'body']);
 });

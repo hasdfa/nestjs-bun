@@ -1,0 +1,47 @@
+name: Application benchmark
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  measure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: [cached, list, create, mixed]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.5.0'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.21.0'
+      - name: Install the application and the load generator
+        run: |
+          bun install --frozen-lockfile
+          bun install --frozen-lockfile --cwd bench/app
+          mkdir -p .tmp/bin
+          curl -fsSL https://github.com/hatoo/oha/releases/download/v1.17.0/oha-linux-amd64 -o .tmp/bin/oha
+          echo '85c6eb98066b8c8bd513b2dd96fafd8f9863249ea653606bae1ca2e3a75c43d2  .tmp/bin/oha' | sha256sum --check
+          chmod +x .tmp/bin/oha
+      # Starts Postgres and Redis containers, checks parity, then measures every variant on this VM.
+      - run: bun bench/app/run.ts ${{ matrix.scenario }}
+        env:
+          OHA: ${{ github.workspace }}/.tmp/bin/oha
+      - name: Summarize
+        if: always()
+        run: bun bench/app/summarize.ts bench/app/results/* | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: app-${{ matrix.scenario }}
+          path: bench/app/results/
+          if-no-files-found: error

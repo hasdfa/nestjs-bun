@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { Module } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { redisUrl } from '../helpers.js';
-import { BunRedisModule, RedisPubSub } from '../../src/redis/index.js';
+import { BunRedisModule, RedisPubSub, getRedisPubSubToken, getRedisToken } from '../../src/redis/index.js';
 
 const options = { logger: false, abortOnError: false } as const;
 
@@ -56,4 +56,24 @@ test('shutdown lets an active Redis handler finish using its publisher', async (
     await closing;
   }
   expect(completed).toBe(true);
+});
+
+test('getRedisToken and getRedisPubSubToken inject module clients into a factory', async () => {
+  const inject = [getRedisToken(), getRedisToken('cache'), getRedisPubSubToken(), getRedisPubSubToken('cache')];
+  @Module({
+    imports: [BunRedisModule.forRoot({ url: redisUrl() }), BunRedisModule.forRoot({ name: 'cache', url: redisUrl() })],
+    providers: [{ provide: 'clients', inject, useFactory: (...clients: unknown[]) => clients }],
+  })
+  class App {}
+  const app = await NestFactory.createApplicationContext(App, options);
+  try {
+    const [main, cache, pubSub, cachePubSub] = app.get<[Bun.RedisClient, Bun.RedisClient, RedisPubSub, RedisPubSub]>('clients');
+    expect([await main.ping(), await cache.ping()]).toEqual(['PONG', 'PONG']);
+    expect(main).not.toBe(cache);
+    expect(pubSub).toBe(app.get(RedisPubSub));
+    expect(cachePubSub).toBeInstanceOf(RedisPubSub);
+    expect(cachePubSub).not.toBe(pubSub);
+  } finally {
+    await app.close();
+  }
 });

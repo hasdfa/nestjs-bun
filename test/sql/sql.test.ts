@@ -3,7 +3,7 @@ import { Injectable, Logger, Module } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { BunAdapter } from '../../src/http/index.js';
 import { HandlerDrain } from '../../src/internal/handler-drain.js';
-import { BunSqlModule, InjectSql, OnPgNotify } from '../../src/sql/index.js';
+import { BunSqlModule, InjectSql, OnPgNotify, getSqlToken } from '../../src/sql/index.js';
 
 const nestOptions = { logger: false, abortOnError: false } as const;
 
@@ -247,5 +247,22 @@ test('shutdown declines a later notification while an accepted handler uses anot
     run.mockRestore();
     errors.mockRestore();
     await (closing ?? app.close());
+  }
+});
+
+test('getSqlToken injects a module pool into a factory', async () => {
+  const sqlite = { adapter: 'sqlite', filename: ':memory:' } as const;
+  @Module({
+    imports: [BunSqlModule.forRoot(sqlite), BunSqlModule.forRoot({ ...sqlite, name: 'other' })],
+    providers: [{ provide: 'pools', inject: [getSqlToken(), getSqlToken('other')], useFactory: (...pools: Bun.SQL[]) => pools }],
+  })
+  class App {}
+  const app = await NestFactory.createApplicationContext(App, { logger: false, abortOnError: false });
+  try {
+    const [main, other] = app.get<Bun.SQL[]>('pools');
+    expect(main).not.toBe(other);
+    expect([...await main`SELECT 1 AS one`]).toEqual([{ one: 1 }]);
+  } finally {
+    await app.close();
   }
 });

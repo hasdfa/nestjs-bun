@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.3.0
+
+- Export `getRedisToken`, `getRedisPubSubToken` and `getSqlToken`, so that `useFactory` providers can inject module connections.
+- Set `req.route.path` to the matched route pattern before guards and handlers run. It is empty when no route answered the request.
+- Add a library compatibility table and an OpenTelemetry tracing recipe to the migration guide, tested on Nest 11 and 12.
+- Add an application benchmark with Postgres and Redis against Express and Fastify on Node.js.
+
 ## 1.2.0
 
 - Add `authorize` to `BunWsAdapter`. It checks WebSocket handshakes before the upgrade, with a chosen rejection status, a timeout and a typed `client.identity`.

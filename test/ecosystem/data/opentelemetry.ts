@@ -8,7 +8,7 @@ import { httpApps, listen } from '../../helpers.js';
 import { nestMajor } from './nest.js';
 import { until } from './services.js';
 import { exporter, sdk } from './telemetry.js';
-import { ControllerSpans, traceRequests } from './tracing.js';
+import { ControllerSpans, traceRequests, trackRoute } from './tracing.js';
 
 const { create } = httpApps();
 const http: typeof import('node:http') = createRequire(import.meta.url)('node:http');
@@ -47,6 +47,7 @@ class Traces {
     return { id: body.id, before, after: activeIds(), outgoing };
   }
 
+  @Get('users/:id') user() { return {}; }
   @Get('teapot') teapot() { throw new HttpException('teapot', 418); }
   @Get('crash') crash() { throw new Error('boom'); }
 }
@@ -92,12 +93,13 @@ test('instrumentation alone creates no server span and ignores the incoming trac
   // Nest 11 is CommonJS and gets patched. Nest 12 is ESM, which Bun offers no hook to patch.
   const nest = spans.filter(({ scope }) => scope === 'nestjs-core').map(({ name }) => name);
   expect(nest).toEqual(nestMajor === 11 ? ['Create Nest App', 'get', 'Traces.get'] : []);
-  // The instrumentation reads the route from Express or Fastify request fields, which the Bun request does not have.
-  expect(exporter.getFinishedSpans().filter(({ attributes }) => attributes['http.route'] !== undefined)).toEqual([]);
+  const routes = exporter.getFinishedSpans().flatMap(({ attributes }) => attributes['http.route'] ?? []);
+  expect(routes).toEqual(nestMajor === 11 ? ['/traced'] : []);
 });
 
 test('wrapDispatch and an interceptor give one connected trace', async () => {
   const app = await create(TracedModule, new BunAdapter({ wrapDispatch: traceRequests }));
+  app.use(trackRoute);
   await listen(app);
   exporter.reset();
   const traceId = newTraceId();
@@ -115,11 +117,12 @@ test('wrapDispatch and an interceptor give one connected trace', async () => {
   expect(ancestors(controller.id)).toContain(server.id);
   for (const client of spans.filter(({ kind }) => kind === SpanKind.CLIENT)) expect(ancestors(client.id)).toContain(controller.id);
   expect(exporter.getFinishedSpans().find(({ kind }) => kind === SpanKind.SERVER)!.attributes)
-    .toEqual({ 'http.request.method': 'GET', 'url.path': '/traced', 'http.response.status_code': 200 });
+    .toEqual({ 'http.request.method': 'GET', 'url.path': '/traced', 'http.response.status_code': 200, 'http.route': '/traced' });
 });
 
 test('concurrent requests keep their own context across body parsing, timers and fetch', async () => {
   const app = await create(TracedModule, new BunAdapter({ wrapDispatch: traceRequests }));
+  app.use(trackRoute);
   await listen(app);
   const url = await app.getUrl() + '/traced';
   await Promise.all(Array.from({ length: 12 }, async (_, id) => {
@@ -131,15 +134,19 @@ test('concurrent requests keep their own context across body parsing, timers and
   }));
 });
 
-test('server spans record the final status of errors and unknown routes', async () => {
+test('server spans record the route and the final status, also for errors and unknown routes', async () => {
   const app = await create(TracedModule, new BunAdapter({ wrapDispatch: traceRequests }));
+  app.use(trackRoute);
   await listen(app);
-  for (const [path, status, code] of [
-    ['/traced/teapot', 418, SpanStatusCode.UNSET], ['/traced/crash', 500, SpanStatusCode.ERROR], ['/nowhere', 404, SpanStatusCode.UNSET],
+  for (const [path, status, code, name] of [
+    ['/traced/users/7', 200, SpanStatusCode.UNSET, 'GET /traced/users/:id'],
+    ['/traced/teapot', 418, SpanStatusCode.UNSET, 'GET /traced/teapot'],
+    ['/traced/crash', 500, SpanStatusCode.ERROR, 'GET /traced/crash'],
+    ['/nowhere', 404, SpanStatusCode.UNSET, 'GET'],
   ] as const) {
     exporter.reset();
     expect((await request(await app.getUrl() + path, newTraceId())).status).toBe(status);
     const server = exporter.getFinishedSpans().filter(({ kind }) => kind === SpanKind.SERVER);
-    expect(server.map(span => [span.attributes['http.response.status_code'], span.status.code])).toEqual([[status, code]]);
+    expect(server.map(span => [span.name, span.attributes['http.response.status_code'], span.status.code])).toEqual([[name, status, code]]);
   }
 });

@@ -16,11 +16,11 @@ export interface BunSqlAsyncOptions {
 const notifyMetadata = Symbol('BunSql.notify');
 type PgNotifyMetadata = { channel: string; connection?: string };
 
-function sqlToken(name?: string) {
+export function getSqlToken(name?: string) {
   return `nestjs-bun.sql:${name ?? ''}`;
 }
 
-export const InjectSql = (name?: string) => Inject(sqlToken(name));
+export const InjectSql = (name?: string) => Inject(getSqlToken(name));
 
 export const OnPgNotify = (channel: string, options?: { connection?: string }) =>
   SetMetadata(notifyMetadata, { channel, connection: options?.connection } satisfies PgNotifyMetadata);
@@ -94,7 +94,7 @@ export class BunSqlModule {
 
   private static register({ name, imports, inject, useFactory }: BunSqlAsyncOptions): DynamicModule {
     const config = Symbol('BunSql.config');
-    const token = sqlToken(name);
+    const token = getSqlToken(name);
     return {
       module: BunSqlModule,
       global: true,

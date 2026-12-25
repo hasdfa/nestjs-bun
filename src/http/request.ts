@@ -96,6 +96,8 @@ export class BunRequestWrapper {
   file?: unknown;
   files?: unknown;
   rawBody?: Buffer;
+  /** The matched route, set before its guards and handler run. */
+  route?: { readonly path: string };
 
   #headers?: Record<string, string>;
   #query?: ReturnType<typeof parse>;

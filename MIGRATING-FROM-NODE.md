@@ -32,10 +32,10 @@ Each row was tested in an application on `BunAdapter` with Bun 1.5.0, Nest 11.2.
 | --- | --- | --- | --- |
 | `@nestjs/terminus` 12.2.1 | 11, 12 | Works. Healthy checks answer 200, failing checks 503 with details. TypeORM and custom Redis indicators work. | `gracefulShutdownTimeoutMs` keeps other routes open while checks answer 503. On Nest 12, `drainTimeoutMs` refuses every route with a plain 503 from the start of that wait. Leave it unset if a load balancer needs the wait. |
 | OpenTelemetry: `sdk-node` 0.303.0, `instrumentation-http` 0.303.0, `instrumentation-undici` 0.37.0 | 11, 12 | Partial. Outgoing `fetch()` and `node:http` calls loaded with `require()` get client spans and send `traceparent`. Context survives `await`. Incoming requests get no server span. | Create server spans with `wrapDispatch`, as shown below. |
-| `@opentelemetry/instrumentation-nestjs-core` 0.74.0 | 11 | Controller and handler spans work, without `http.route`. | Load the SDK with `bun --preload ./telemetry.ts src/main.ts`. |
+| `@opentelemetry/instrumentation-nestjs-core` 0.74.0 | 11 | Controller and handler spans work, with `http.route`. | Load the SDK with `bun --preload ./telemetry.ts src/main.ts`. |
 | `@opentelemetry/instrumentation-nestjs-core` 0.74.0 | 12 | No spans. Nest 12 is ESM and is not patched on Bun. | Use the interceptor below. |
 | `@nestjs/bullmq` 12.1.0, `bullmq` 6.9.1, `ioredis` 6.2.0 | 11, 12 | Works: enqueue, process, retry. `app.close()` waits for the active job and closes the connections. | Nothing. |
-| The same with `Bun.RedisClient` | 11, 12 | Works through BullMQ's wrapper. An unwrapped client is mistaken for options, which default to `127.0.0.1:6379`. | Pass `createBunRedisClient(client)` from `bullmq` as the connection and call its `quit()` after `app.close()`. |
+| The same with `Bun.RedisClient` | 11, 12 | Works through BullMQ's wrapper. An unwrapped client is mistaken for options, which default to `127.0.0.1:6379`. | Pass `createBunRedisClient(client)` from `bullmq` as the connection. Call its `quit()` after `app.close()`. To reuse the settings of `BunRedisModule`, inject `getRedisToken()` into the factory and wrap `await client.duplicate()`. Do not wrap the module's own client, because BullMQ treats its shutdown as a lost connection. |
 | Prisma 8.0.1 (`@prisma/orm-postgres`) | 11, 12 | Works: CRUD, rollback, shutdown. `prisma contract emit` and `prisma db init` run on Bun. | Call `close()` in `onApplicationShutdown`. |
 | Prisma 7.10.1 (`@prisma/client`, `@prisma/adapter-pg`) | 11, 12 | Works: CRUD, rollback, shutdown. `prisma generate` runs on Bun. | Set `runtime = "bun"` in the generator. Call `$disconnect()` in `onApplicationShutdown`. |
 | `drizzle-orm` 0.45.4 with `bun-sql` | 11, 12 | Works: CRUD, rollback, shutdown. | Pass the client from `BunSqlModule` to `drizzle({ client })`. The module closes it. |
@@ -57,11 +57,19 @@ This traces incoming requests with public API only. The server span ends when th
 import { Injectable } from '@nestjs/common';
 import type { CallHandler, ExecutionContext, NestInterceptor } from '@nestjs/common';
 import { SpanKind, SpanStatusCode, context, propagation, trace } from '@opentelemetry/api';
-import type { BunAdapterOptions } from 'nestjs-bun';
+import type { BunAdapterOptions, BunRequestWrapper } from 'nestjs-bun';
 import { finalize } from 'rxjs';
 
 const tracer = trace.getTracer('app');
 const headers = { keys: (carrier: Headers) => [...carrier.keys()], get: (carrier: Headers, key: string) => carrier.get(key) ?? undefined };
+
+const requests = new WeakMap<Request, BunRequestWrapper>();
+
+/** Middleware that lets the server span read the matched route. */
+export function trackRoute(req: BunRequestWrapper, _res: unknown, next: () => void) {
+  requests.set(req.native, req);
+  next();
+}
 
 /** Starts a server span per request. It ends when the response is ready, before a streamed body is sent. */
 export const traceRequests: BunAdapterOptions['wrapDispatch'] = next => (request, server) => {
@@ -71,6 +79,8 @@ export const traceRequests: BunAdapterOptions['wrapDispatch'] = next => (request
     try {
       const response = await next(request, server);
       span.setAttribute('http.response.status_code', response.status);
+      const route = requests.get(request)?.route?.path;
+      if (route) span.setAttribute('http.route', route).updateName(`${request.method} ${route}`);
       if (response.status >= 500) span.setStatus({ code: SpanStatusCode.ERROR });
       return response;
     } finally {
@@ -89,7 +99,7 @@ export class ControllerSpans implements NestInterceptor {
 }
 ```
 
-Pass `new BunAdapter({ wrapDispatch: traceRequests })` to `NestFactory.create`. On Nest 12, also register `ControllerSpans` as an `APP_INTERCEPTOR`.
+Pass `new BunAdapter({ wrapDispatch: traceRequests })` to `NestFactory.create`, then call `app.use(trackRoute)` before `app.listen()`. On Nest 12, also register `ControllerSpans` as an `APP_INTERCEPTOR`.
 
 ## Dependencies and bootstrap
 
@@ -192,7 +202,8 @@ await app.listen(process.env.PORT ?? 3000);
 | `method`, `url`, `originalUrl`, `headers`, `query`, `params`, `body`, `hostname`, `ip`, `socket` | Yes | Yes | Yes |
 | `path` | Yes | No | Yes |
 | `host`, `protocol` | Yes | Yes | No |
-| `get()`, `header()`, `is()`, `accepts()`, `secure`, `ips`, `baseUrl`, `fresh`, `xhr`, `subdomains`, `res`, `app`, `route` | Yes | No | No |
+| `get()`, `header()`, `is()`, `accepts()`, `secure`, `ips`, `baseUrl`, `fresh`, `xhr`, `subdomains`, `res`, `app` | Yes | No | No |
+| `route.path` | Yes | No | Yes |
 | `id`, `log`, `routeOptions` | No | Yes | No |
 | Underlying request | The object itself | `raw` | `native`, a web `Request` |
 | `on()` | Any stream event | No | `'close'` only |

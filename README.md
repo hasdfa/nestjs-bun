@@ -11,6 +11,11 @@ Native Bun HTTP and WebSocket adapters for NestJS 11 and 12, plus modules for Bu
 | Optional dependencies | `@nestjs/websockets` for `./ws`, `@nestjs/microservices` for `./microservices` |
 | Socket.IO peers | `@nestjs/websockets` and `@nestjs/platform-socket.io` matching Nest (`^11.0.1 || ^12.6.0`), `socket.io@^4.8.0`, `@socket.io/bun-engine@0.1.2` |
 
+## New in 1.3
+
+- `getRedisToken()`, `getRedisPubSubToken()` and `getSqlToken()` let a `useFactory` provider inject module connections.
+- `req.route.path` holds the matched route pattern, such as `/users/:id`, for metrics and [tracing](MIGRATING-FROM-NODE.md#library-compatibility).
+
 ## New in 1.2
 
 - [Moving from Express or Fastify](MIGRATING-FROM-NODE.md) covers what blocks a move, each behavior difference and a rollout with a way back.
@@ -383,7 +388,7 @@ class Inventory {
 class InventoryModule {}
 ```
 
-The options are passed to `new Bun.SQL()`, including `{ adapter: 'sqlite', filename: ':memory:' }`. Use `sql.begin(tx => …)` for transactions. `forRootAsync({ name, imports, inject, useFactory })` accepts a synchronous or asynchronous configuration factory. Notifications are subscribed during bootstrap and require a PostgreSQL pool. Connections and notification subscriptions are closed on application shutdown.
+The options are passed to `new Bun.SQL()`, including `{ adapter: 'sqlite', filename: ':memory:' }`. Use `sql.begin(tx => …)` for transactions. `forRootAsync({ name, imports, inject, useFactory })` accepts a synchronous or asynchronous configuration factory. To pass a pool to another library's factory, list `getSqlToken(name)` in `inject`. Notifications are subscribed during bootstrap and require a PostgreSQL pool. Connections and notification subscriptions are closed on application shutdown.
 
 ## Redis
 
@@ -406,7 +411,7 @@ class Cache {
 class CacheModule {}
 ```
 
-`await pubSub.subscribe(channel, handler)` returns an async unsubscribe function. `pubSub.publish(channel, message)` publishes through the primary connection. Named clients use `@InjectRedis(name)` and `@InjectRedisPubSub(name)`. Both `forRoot` and `forRootAsync` accept `{ url, options, sentinel }` as connection configuration.
+`await pubSub.subscribe(channel, handler)` returns an async unsubscribe function. `pubSub.publish(channel, message)` publishes through the primary connection. Named clients use `@InjectRedis(name)` and `@InjectRedisPubSub(name)`. In `inject` lists, use `getRedisToken(name)` and `getRedisPubSubToken(name)`. Both `forRoot` and `forRootAsync` accept `{ url, options, sentinel }` as connection configuration.
 
 Register each Redis connection name only once per Nest application, including the default connection. Active exact and pattern subscriptions are restored after reconnection. Redis Pub/Sub offers at-most-once delivery. Messages published during an outage can be lost. Use durable storage for work that must survive a disconnect.
 

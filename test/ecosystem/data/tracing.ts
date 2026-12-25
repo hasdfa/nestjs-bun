@@ -2,10 +2,18 @@ import { Injectable } from '@nestjs/common';
 import type { CallHandler, ExecutionContext, NestInterceptor } from '@nestjs/common';
 import { SpanKind, SpanStatusCode, context, propagation, trace } from '@opentelemetry/api';
 import { finalize } from 'rxjs';
-import type { BunAdapterOptions } from '../../../src/http/index.js';
+import type { BunAdapterOptions, BunRequestWrapper } from '../../../src/http/index.js';
 
 const tracer = trace.getTracer('app');
 const headers = { keys: (carrier: Headers) => [...carrier.keys()], get: (carrier: Headers, key: string) => carrier.get(key) ?? undefined };
+
+const requests = new WeakMap<Request, BunRequestWrapper>();
+
+/** Middleware that lets the server span read the matched route. */
+export function trackRoute(req: BunRequestWrapper, _res: unknown, next: () => void) {
+  requests.set(req.native, req);
+  next();
+}
 
 /** Starts a server span per request. It ends when the response is ready, before a streamed body is sent. */
 export const traceRequests: BunAdapterOptions['wrapDispatch'] = next => (request, server) => {
@@ -15,6 +23,8 @@ export const traceRequests: BunAdapterOptions['wrapDispatch'] = next => (request
     try {
       const response = await next(request, server);
       span.setAttribute('http.response.status_code', response.status);
+      const route = requests.get(request)?.route?.path;
+      if (route) span.setAttribute('http.route', route).updateName(`${request.method} ${route}`);
       if (response.status >= 500) span.setStatus({ code: SpanStatusCode.ERROR });
       return response;
     } finally {

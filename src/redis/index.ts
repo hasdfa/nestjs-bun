@@ -27,16 +27,16 @@ export interface BunRedisAsyncOptions {
   useFactory: (...dependencies: never[]) => BunRedisConnectionOptions | Promise<BunRedisConnectionOptions>;
 }
 
-function redisToken(name?: string) {
+export function getRedisToken(name?: string) {
   return `nestjs-bun.redis:${name ?? ''}`;
 }
 
-function pubSubToken(name?: string) {
+export function getRedisPubSubToken(name?: string) {
   return name === undefined ? RedisPubSub : `nestjs-bun.redis.pubsub:${name}`;
 }
 
-export const InjectRedis = (name?: string) => Inject(redisToken(name));
-export const InjectRedisPubSub = (name?: string) => Inject(pubSubToken(name));
+export const InjectRedis = (name?: string) => Inject(getRedisToken(name));
+export const InjectRedisPubSub = (name?: string) => Inject(getRedisPubSubToken(name));
 
 class RedisConnection implements BeforeApplicationShutdown, OnApplicationShutdown {
   readonly client: Bun.RedisClient;
@@ -85,8 +85,8 @@ export class BunRedisModule {
 
   private static register({ name, imports, inject, useFactory }: BunRedisAsyncOptions): DynamicModule {
     const config = Symbol('BunRedis.config');
-    const redis = redisToken(name);
-    const pubSub = pubSubToken(name);
+    const redis = getRedisToken(name);
+    const pubSub = getRedisPubSubToken(name);
     if (name === '') throw new Error('Bun Redis connection name cannot be empty');
     return {
       module: BunRedisModule,

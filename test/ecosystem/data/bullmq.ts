@@ -4,6 +4,7 @@ import { Body, Controller, Get, Module, Param, Post } from '@nestjs/common';
 import type { Type } from '@nestjs/common';
 import type { ConnectionOptions, IRedisClient, Job } from 'bullmq';
 import { Queue, createBunRedisClient, isRedisInstance } from 'bullmq';
+import { BunRedisModule, getRedisToken } from '../../../src/redis/index.js';
 import { httpApps, listen } from '../../helpers.js';
 import { redis, until } from './services.js';
 
@@ -13,7 +14,9 @@ type Work = { value: number; failures?: number; wait?: number };
 let started: string[] = [];
 let completed: string[] = [];
 
-function jobsModule(connection: () => ConnectionOptions, prefix: string): Type {
+type Setup = { imports?: Type[]; inject?: string[]; connection: (client: Bun.RedisClient) => ConnectionOptions | Promise<ConnectionOptions> };
+
+function jobsModule({ imports = [], inject, connection }: Setup, prefix: string): Type {
   @Processor('work')
   class Worker extends WorkerHost {
     async process(job: Job<Work>) {
@@ -45,7 +48,8 @@ function jobsModule(connection: () => ConnectionOptions, prefix: string): Type {
 
   @Module({
     imports: [
-      BullModule.forRootAsync({ useFactory: () => ({ connection: connection(), prefix }) }),
+      ...imports,
+      BullModule.forRootAsync({ inject, useFactory: async (client: Bun.RedisClient) => ({ connection: await connection(client), prefix }) }),
       BullModule.registerQueue({ name: 'work' }),
     ],
     controllers: [Jobs],
@@ -57,23 +61,31 @@ function jobsModule(connection: () => ConnectionOptions, prefix: string): Type {
 
 const ioredis = redis(3);
 const native = redis(4);
+const shared = redis(6);
+
+@Module({ imports: [BunRedisModule.forRoot({ url: shared.url })] })
+class SharedRedis {}
 const clients: IRedisClient[] = [];
+function wrap(raw: Bun.RedisClient) {
+  const client = createBunRedisClient(raw);
+  clients.push(client);
+  return client;
+}
 // BullMQ closes the connections it opened, but not a client passed to it.
 const quitClients = () => Promise.all(clients.splice(0).map(client => client.quit()));
 
-for (const [name, server, connection] of [
-  ['ioredis', ioredis, () => ioredis.options],
-  ['Bun.RedisClient', native, () => {
-    const client = createBunRedisClient(new Bun.RedisClient(native.url));
-    clients.push(client);
-    return client;
+for (const [name, server, setup] of [
+  ['ioredis', ioredis, { connection: () => ioredis.options }],
+  ['Bun.RedisClient', native, { connection: () => wrap(new Bun.RedisClient(native.url)) }],
+  ['a duplicate from BunRedisModule', shared, {
+    imports: [SharedRedis], inject: [getRedisToken()], connection: async client => wrap(await client.duplicate()),
   }],
-] as const) {
+] satisfies [string, ReturnType<typeof redis>, Setup][]) {
   const start = async () => {
     await quitClients();
     started = [];
     completed = [];
-    const app = await create(jobsModule(connection, crypto.randomUUID()), undefined, { forceCloseConnections: false });
+    const app = await create(jobsModule(setup, crypto.randomUUID()), undefined, { forceCloseConnections: false });
     const call = await listen(app);
     return {
       app,
@@ -124,4 +136,16 @@ for (const [name, server, connection] of [
 test('BullMQ takes an unwrapped Bun.RedisClient for options, which would connect to 127.0.0.1:6379', () => {
   expect(isRedisInstance(new Bun.RedisClient(native.url))).toBe(false);
   expect(isRedisInstance(createBunRedisClient(new Bun.RedisClient(native.url)))).toBe(true);
+});
+
+test('BullMQ reports an error when its wrapped client is closed elsewhere, as BunRedisModule does on shutdown', async () => {
+  const raw = new Bun.RedisClient(native.url);
+  const client = createBunRedisClient(raw);
+  await client.connect();
+  const errors: Error[] = [];
+  client.on('error', (error: Error) => { errors.push(error); });
+  raw.close();
+  await until(() => errors.length);
+  expect(errors[0]!.message).toBe('Connection closed');
+  await client.quit();
 });

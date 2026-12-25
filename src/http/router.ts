@@ -13,6 +13,7 @@ type ErrorHandler = (error: unknown, req: BunRequestWrapper, res: BunResponseWra
 type Layer = {
   method?: string;
   order: number;
+  route?: BunRequestWrapper['route'];
   matches?: (path: string, url: string) => Params | false | typeof paramTooLong;
 } & ({ kind: 'route' | 'middleware'; fn: Handler } | { kind: 'parser'; parser: BodyParser });
 
@@ -128,6 +129,7 @@ export class Router {
     const tokens = parse(pattern).tokens;
     const literal = tokens.length === 1 && tokens[0].type === 'text' ? tokens[0].value : undefined;
     const layer: Layer = { kind, method, fn, order: this.order++ };
+    if (kind === 'route') layer.route = { path: pattern };
     if (kind === 'middleware') {
       if (literal === undefined) layer.matches = this.matcher(pattern, exact);
       else if (literal !== '/' || exact) {
@@ -295,9 +297,12 @@ class Dispatch {
         continue;
       }
       this.req.params = params === noParams ? undefined : params;
+      if (layer.route) this.req.route = layer.route;
       this.invoke(layer.fn);
       return;
     }
+    // A route that called next() did not answer the request.
+    this.req.route = undefined;
     if (this.rejectedLength) {
       if (this.router.onError) return this.fail(new HttpException('URI Too Long', 414));
       this.invoke(() => { res.status(414).end(); });

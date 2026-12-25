@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.5.0
 
 - Add `BunValidationPipe` in `nestjs-bun/validation`. It takes the options of `ValidationPipe`, reads the rules of each DTO class once and leaves error replies unchanged.
 - Document validation with Zod on Nest 11 and 12.

@@ -147,7 +147,7 @@ If your schema relies on JSON columns, keeping `drizzle-orm/node-postgres` avoid
 Keep your Nest major. Remove the old platform only after the rollout is complete. See [Rollout order and the way back](#rollout-order-and-the-way-back).
 
 ```sh
-bun add nestjs-bun@^1.4
+bun add nestjs-bun@^1.5
 bun add --dev @types/bun
 ```
 

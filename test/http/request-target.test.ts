@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import { connect } from 'node:net';
 import { Controller, Get, HostParam, Module, Req } from '@nestjs/common';
 import type { BunRequestWrapper } from '../../src/http/index.js';
+import { originalUrl } from '../../src/http/request.js';
 import { httpApps, listen } from '../helpers.js';
 
 const { create } = httpApps();
@@ -49,4 +50,12 @@ test('a raw fragment is not part of the routed path or query', async () => {
     expect(await send(port, '/items#/x', host)).toEqual({ status: 200, body: 'items' });
     expect(JSON.parse((await send(port, '/x/items?q=1#?q=2', host)).body).query).toEqual({ q: '1' });
   }
+});
+
+test('the target starts after the authority, whatever colons surround it', () => {
+  for (const origin of ['http://localhost', 'https://localhost:8443', 'http://[::1]:3000', '']) {
+    expect(originalUrl(origin + '/a:b/c?q=http://z/items#/x')).toBe('/a:b/c?q=http://z/items');
+  }
+  expect(originalUrl('http://localhost:3000?q=1')).toBe('/?q=1');
+  expect(originalUrl('http://localhost:3000')).toBe('/');
 });

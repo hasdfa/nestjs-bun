@@ -1,5 +1,5 @@
 import { AbstractHttpAdapter } from '@nestjs/core';
-import { InternalServerErrorException, RequestMethod, StreamableFile } from '@nestjs/common';
+import { InternalServerErrorException, Logger, RequestMethod, StreamableFile } from '@nestjs/common';
 import type { NestApplicationOptions, VersioningOptions } from '@nestjs/common';
 import type { CorsOptions, CorsOptionsDelegate } from '@nestjs/common/interfaces/external/cors-options.interface.js';
 import type { RouteInfo } from '@nestjs/common/interfaces/middleware/middleware-configuration.interface.js';
@@ -25,6 +25,8 @@ export type BunDispatch = (request: Request, server?: Bun.Server<unknown>) => Re
 export interface BunAdapterOptions {
   wrapDispatch?: (next: BunDispatch) => BunDispatch;
   drainTimeoutMs?: number;
+  /** Builds the reply to a request refused during shutdown. Return a new Response each time. */
+  drainResponse?: (request: Request) => Response;
   serve?: BunServeOptions;
   maxParamLength?: number;
   strictTrailingSlash?: boolean;
@@ -72,13 +74,28 @@ export class BunAdapter extends AbstractHttpAdapter<BunHttpServer, BunRequestWra
 
   readonly dispatch = (request: Request, server?: Bun.Server<unknown>): Response | Promise<Response> => {
     if (this.httpServer?.draining) {
-      return new Response('Service Unavailable', { status: 503 });
+      return this.refuse(request);
     }
     if (this.config.drainTimeoutMs !== undefined && this.httpServer) {
       return this.httpServer[trackDispatch](this.handle, request, server);
     }
     return this.handle(request, server);
   };
+
+  private refuse(request: Request) {
+    if (this.config.drainResponse) {
+      try {
+        const response = this.config.drainResponse(request);
+        // Bun answers a used Response with its own error page.
+        if (!(response instanceof Response) || response.bodyUsed) throw new TypeError('drainResponse must return a new Response');
+        response.headers.set('connection', 'close');
+        return response;
+      } catch (error) {
+        new Logger(BunAdapter.name).error(error);
+      }
+    }
+    return new Response('Service Unavailable', { status: 503, headers: { connection: 'close' } });
+  }
 
   private readonly route: BunDispatch = (request, server) => {
     const req = new BunRequestWrapper(request, server);

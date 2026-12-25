@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Add `drainResponse` to `BunAdapter`. It builds the reply to requests refused during shutdown, which was always plain text.
+- Send `Connection: close` with those replies, as Express and Fastify do.
+
 ## 1.3.0
 
 - Export `getRedisToken`, `getRedisPubSubToken` and `getSqlToken`, so that `useFactory` providers can inject module connections.

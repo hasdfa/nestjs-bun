@@ -1,5 +1,5 @@
-import { expect, test } from 'bun:test';
-import { Controller, Get, Module, UseGuards } from '@nestjs/common';
+import { expect, spyOn, test } from 'bun:test';
+import { Controller, Get, Logger, Module, UseGuards } from '@nestjs/common';
 import { BunAdapter, type BunResponseWrapper } from '../../src/http/index.js';
 import { inject } from '../../src/testing/inject.js';
 import { httpApps, listen } from '../helpers.js';
@@ -220,6 +220,42 @@ test('beginDrain enforces the HTTP deadline even if a Nest shutdown hook stalls'
     await stopped;
     expect(server.address()).toBeNull();
   } finally {
+    await server.close();
+  }
+});
+
+test('drainResponse formats refused requests, and every refusal closes its connection', async () => {
+  const shared = Response.json({});
+  const adapter = new BunAdapter({
+    drainResponse(request) {
+      const { pathname } = new URL(request.url);
+      if (pathname === '/throws') throw new Error('test');
+      if (pathname === '/shared') return shared;
+      return Response.json({ code: 'STOPPING', path: pathname }, { status: 503, headers: { 'retry-after': '5' } });
+    },
+  });
+  adapter.initHttpServer({});
+  adapter.get('/', (_, res) => { res.end('ok'); });
+  const server = adapter.listen(0, '127.0.0.1');
+  const url = server.bun!.url.href;
+  const error = spyOn(Logger.prototype, 'error').mockImplementation(() => {});
+  try {
+    const open = await fetch(url);
+    expect([await open.text(), open.headers.get('connection')]).toEqual(['ok', null]);
+    adapter.beginDrain();
+    const custom = await fetch(url + 'users', { method: 'POST', body: 'x' });
+    expect([custom.status, custom.headers.get('retry-after'), custom.headers.get('connection')]).toEqual([503, '5', 'close']);
+    expect(await custom.json()).toEqual({ code: 'STOPPING', path: '/users' });
+    expect((await fetch(url + 'shared')).status).toBe(200);
+    expect(error).not.toHaveBeenCalled();
+    // A failing callback or a Response sent before falls back to the default reply.
+    for (const path of ['throws', 'shared']) {
+      const reply = await fetch(url + path);
+      expect([reply.status, reply.headers.get('connection'), await reply.text()]).toEqual([503, 'close', 'Service Unavailable']);
+    }
+    expect(error).toHaveBeenCalledTimes(2);
+  } finally {
+    error.mockRestore();
     await server.close();
   }
 });

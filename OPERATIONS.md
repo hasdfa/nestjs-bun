@@ -59,6 +59,17 @@ function coordinate(
 Register one process signal handler that calls the returned function and handles errors. Avoid a second shutdown handler per application. On Nest 11, call `beginDrain()` explicitly before closing. On Nest 12 the adapter also calls it from `beforeClose()` when `drainTimeoutMs` or Nest's `return503OnClosing` is set. Call it for every port before awaiting any hooks.
 
 - `beginDrain()` is idempotent and returns immediately. New HTTP requests and shared-port upgrades receive 503 while the listener remains open. Once native stop starts, new connections can fail at the TCP level.
+- Refused requests get a plain text 503 with `Connection: close`, so that clients reconnect to another instance. Set `drainResponse` to use your own format. It runs before middleware and filters, so build the reply from the request alone, and return a new `Response` each time. The adapter adds `Connection: close`. If the function throws or returns anything else, the error is logged and the default reply is sent.
+
+  ```ts
+  new BunAdapter({
+    drainTimeoutMs: 10_000,
+    drainResponse: request => Response.json(
+      { statusCode: 503, message: 'Service Unavailable', path: new URL(request.url).pathname },
+      { status: 503, headers: { 'retry-after': '5' } },
+    ),
+  });
+  ```
 - `drainTimeoutMs` accepts integers from 0 to 2,147,483,647. The budget starts at the first drain or listener close. Without it there is no HTTP deadline. With it the listener tracks pending dispatches across client disconnects and waits for Bun to finish sending bodies. Even if a Nest hook stalls, the deadline starts native shutdown. The server logs outstanding counts when it has to force connections closed. Rebinding starts a fresh cycle.
 - With tracking configured, call `adapter.waitForDispatches()` after `beginDrain()` and before rebinding. It waits for the admitted dispatches in that cycle, even after the socket deadline or immediate force. Rebinding does not change a previously returned promise. This wait has no time limit. If a handler can stall indefinitely, enforce an overall process deadline and report that the shutdown failed instead of closing resources underneath active work.
 - Nest's `forceCloseConnections: true` skips the wait at listener close. Otherwise native WebSocket clients get code 1001 and up to one second to disconnect within the remaining budget. A separate WebSocket port has its own lifecycle. With [`authorize`](README.md#authorize-connections), `beginDrain()` also refuses its handshakes and `waitForDispatches()` covers its checks.

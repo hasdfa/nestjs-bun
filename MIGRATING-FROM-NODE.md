@@ -30,7 +30,7 @@ Each row was tested in an application on `BunAdapter` with Bun 1.5.0, Nest 11.2.
 
 | Library and tested version | Nest | Result | What to do |
 | --- | --- | --- | --- |
-| `@nestjs/terminus` 12.2.1 | 11, 12 | Works. Healthy checks answer 200, failing checks 503 with details. TypeORM and custom Redis indicators work. | `gracefulShutdownTimeoutMs` keeps other routes open while checks answer 503. On Nest 12, `drainTimeoutMs` refuses every route with a plain 503 from the start of that wait. Leave it unset if a load balancer needs the wait. |
+| `@nestjs/terminus` 12.2.1 | 11, 12 | Works. Healthy checks answer 200, failing checks 503 with details. TypeORM and custom Redis indicators work. | `gracefulShutdownTimeoutMs` keeps other routes open while checks answer 503. On Nest 12, `drainTimeoutMs` refuses every route with a 503 from the start of that wait. Leave it unset if a load balancer needs the wait. |
 | OpenTelemetry: `sdk-node` 0.303.0, `instrumentation-http` 0.303.0, `instrumentation-undici` 0.37.0 | 11, 12 | Partial. Outgoing `fetch()` and `node:http` calls loaded with `require()` get client spans and send `traceparent`. Context survives `await`. Incoming requests get no server span. | Create server spans with `wrapDispatch`, as shown below. |
 | `@opentelemetry/instrumentation-nestjs-core` 0.74.0 | 11 | Controller and handler spans work, with `http.route`. | Load the SDK with `bun --preload ./telemetry.ts src/main.ts`. |
 | `@opentelemetry/instrumentation-nestjs-core` 0.74.0 | 12 | No spans. Nest 12 is ESM and is not patched on Bun. | Use the interceptor below. |
@@ -751,7 +751,7 @@ it('answers over a socket', async () => {
 
 `app.enableShutdownHooks()` works as before. On `SIGTERM`, a request in flight completed with 200, new connections were refused, `onApplicationShutdown` ran and the process exited. An idle keep-alive connection did not delay the exit.
 
-[OPERATIONS.md](OPERATIONS.md#coordinate-several-ports) covers the deadline for requests in flight (`drainTimeoutMs`), `beginDrain()`, the 503 gate, `return503OnClosing` and several ports. The bootstrap in [Calls that change](#calls-that-change) sets a deadline. The [README](README.md#websocket-gateways) covers WebSocket clients during shutdown.
+[OPERATIONS.md](OPERATIONS.md#coordinate-several-ports) covers the deadline for requests in flight (`drainTimeoutMs`), `beginDrain()`, the 503 gate and its format (`drainResponse`), `return503OnClosing` and several ports. The bootstrap in [Calls that change](#calls-that-change) sets a deadline. The [README](README.md#websocket-gateways) covers WebSocket clients during shutdown.
 
 ## Rollout order and the way back
 

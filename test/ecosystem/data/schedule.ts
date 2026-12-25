@@ -36,7 +36,8 @@ test('cron, interval and timeout jobs run beside HTTP and stop on close', async 
   finished = 0;
   const app = await create(ScheduledModule);
   const call = await listen(app);
-  await until(() => ticks.cron === 1);
+  // The first cron tick may come right after startup, before the other jobs.
+  await until(() => ticks.cron === 1 && ticks.timeout === 1 && ticks.interval > 1);
   const status = await (await call('/')).json() as { ticks: typeof ticks };
   expect(status).toMatchObject({ cron: ['every-second'], intervals: ['fast'], ticks: { cron: 1, timeout: 1 } });
   expect(status.ticks.interval).toBeGreaterThan(1);

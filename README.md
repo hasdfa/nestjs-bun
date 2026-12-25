@@ -620,13 +620,13 @@ Postgres limited the list workload, so throughput rose little there while CPU us
 
 [Version 1.4.0 HTTP comparison run and raw data](https://github.com/hasdfa/nestjs-bun/actions/runs/51792606384)
 
-The 1.4.0 code had a higher paired median throughput than `@tsgonest/platform-bun@0.20.0` on all six HTTP workloads (1.02–1.12×) and won 25 of 30 paired rounds. ValidationPipe was close to a tie at 1.02×. Against Fastify on Node 24 it served 1.76–2.28× as many requests per second. Fastify had lower p99 latency on plain text. Compared with 1.3.0, paired medians ranged from 0.96× to 1.06×, within the variation between rounds. Each workload used a separate GitHub-hosted VM with Nest 12.6.3, Bun 1.5.0 and 128 HTTP/1.1 connections.
+The 1.4.0 code had a higher paired median throughput than `@tsgonest/platform-bun@0.20.0` on all six HTTP workloads (1.02–1.12×) and won 25 of 30 paired rounds. ValidationPipe was close to a tie at 1.02×. Against Fastify on Node 24 it served 1.76–2.28× as many requests per second. The runs do not rank p99 latency against Fastify: on plain text the median ratio was 0.89× for 1.3.0 and 1.13× for 1.4.0, and builds that had not changed moved the same way between the two VMs. Compared with 1.3.0, paired medians ranged from 0.96× to 1.06×, within the variation between rounds. Each workload used a separate GitHub-hosted VM with Nest 12.6.3, Bun 1.5.0 and 128 HTTP/1.1 connections.
 
 ### Version 1.3.0
 
 [Version 1.3.0 HTTP comparison run and raw data](https://github.com/hasdfa/nestjs-bun/actions/runs/51773991880)
 
-The 1.3.0 code had a higher paired median throughput than `@tsgonest/platform-bun@0.20.0` on all six HTTP workloads (1.01–1.12×) and won 24 of 30 paired rounds. ValidationPipe was effectively a tie at 1.01×. Against Fastify on Node 24 it served 1.73–2.67× as many requests per second, with lower median p99 latency on all six. Compared with 1.2.0, paired medians ranged from 0.96× to 1.01×, within the variation between rounds. Each workload used a separate GitHub-hosted VM with Nest 12.6.3, Bun 1.5.0 and 128 HTTP/1.1 connections.
+The 1.3.0 code had a higher paired median throughput than `@tsgonest/platform-bun@0.20.0` on all six HTTP workloads (1.01–1.12×) and won 24 of 30 paired rounds. ValidationPipe was effectively a tie at 1.01×. Against Fastify on Node 24 it served 1.73–2.67× as many requests per second. Compared with 1.2.0, paired medians ranged from 0.96× to 1.01×, within the variation between rounds. Each workload used a separate GitHub-hosted VM with Nest 12.6.3, Bun 1.5.0 and 128 HTTP/1.1 connections.
 
 ### Version 1.2.0
 

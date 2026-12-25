@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Reduce the work per request for URL parsing and mounted middleware.
+
 ## 1.4.0
 
 - Add `drainResponse` to `BunAdapter`. It builds the reply to requests refused during shutdown, which was always plain text.

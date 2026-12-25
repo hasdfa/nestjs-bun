@@ -24,6 +24,73 @@ These need code changes but do not block a move.
 
 Middleware that works unchanged includes helmet, cookie-parser, compression, express-session, passport with sessions, morgan and nestjs-pino. Swagger UI through `@nestjs/swagger` and `@nestjs/throttler` also work.
 
+### Library compatibility
+
+Each row was tested in an application on `BunAdapter` with Bun 1.5.0, Nest 11.2.15 and 12.7.6, and real PostgreSQL 18 and Redis 7 where the library needs them. The versions are the same for both majors unless a row says otherwise.
+
+| Library and tested version | Nest | Result | What to do |
+| --- | --- | --- | --- |
+| `@nestjs/terminus` 12.2.1 | 11, 12 | Works. Healthy checks answer 200, failing checks 503 with details. TypeORM and custom Redis indicators work. | `gracefulShutdownTimeoutMs` keeps other routes open while checks answer 503. On Nest 12, `drainTimeoutMs` refuses every route with a plain 503 from the start of that wait. Leave it unset if a load balancer needs the wait. |
+| OpenTelemetry: `sdk-node` 0.303.0, `instrumentation-http` 0.303.0, `instrumentation-undici` 0.37.0 | 11, 12 | Partial. Outgoing `fetch()` and `node:http` calls loaded with `require()` get client spans and send `traceparent`. Context survives `await`. Incoming requests get no server span. | Create server spans with `wrapDispatch`, as shown below. |
+| `@opentelemetry/instrumentation-nestjs-core` 0.74.0 | 11 | Controller and handler spans work, without `http.route`. | Load the SDK with `bun --preload ./telemetry.ts src/main.ts`. |
+| `@opentelemetry/instrumentation-nestjs-core` 0.74.0 | 12 | No spans. Nest 12 is ESM and is not patched on Bun. | Use the interceptor below. |
+| `@nestjs/bullmq` 12.1.0, `bullmq` 6.9.1, `ioredis` 6.2.0 | 11, 12 | Works: enqueue, process, retry. `app.close()` waits for the active job and closes the connections. | Nothing. |
+| The same with `Bun.RedisClient` | 11, 12 | Works through BullMQ's wrapper. An unwrapped client is mistaken for options, which default to `127.0.0.1:6379`. | Pass `createBunRedisClient(client)` from `bullmq` as the connection and call its `quit()` after `app.close()`. |
+| Prisma 8.0.1 (`@prisma/orm-postgres`) | 11, 12 | Works: CRUD, rollback, shutdown. `prisma contract emit` and `prisma db init` run on Bun. | Call `close()` in `onApplicationShutdown`. |
+| Prisma 7.10.1 (`@prisma/client`, `@prisma/adapter-pg`) | 11, 12 | Works: CRUD, rollback, shutdown. `prisma generate` runs on Bun. | Set `runtime = "bun"` in the generator. Call `$disconnect()` in `onApplicationShutdown`. |
+| `drizzle-orm` 0.45.4 with `bun-sql` | 11, 12 | Works: CRUD, rollback, shutdown. | Pass the client from `BunSqlModule` to `drizzle({ client })`. The module closes it. |
+| `drizzle-orm` 0.45.4 with `node-postgres` (`pg` 8.23.1) | 11, 12 | Works: CRUD, rollback, shutdown. | Call `pool.end()` in `onApplicationShutdown`. |
+| `@nestjs/typeorm` 12.0.4, `typeorm` 1.1.4, `pg` 8.23.1 | 11, 12 | Works: CRUD, rollback, shutdown. | Nothing. |
+| `@nestjs/config` 12.1.2 | 11, 12 | Works. Bun loads `.env` before Nest starts, so its values win over a custom `envFilePath`. | Start with `bun --no-env-file` when you use a custom `envFilePath` beside a `.env`. |
+| `@nestjs/schedule` 12.0.5 | 11, 12 | Works. Jobs stop on `app.close()`, which waits for a cron job with `waitForCompletion`. | Nothing. |
+| `@nestjs/event-emitter` 12.0.4 | 11, 12 | Works. | Nothing. |
+| `@nestjs/cqrs` 12.2.0 | 12 | Works: commands, queries, events, sagas. | Nothing. |
+| `@nestjs/cqrs` 11.0.3 | 11 | Works. Version 12 does not accept Nest 11. | Stay on version 11 until you move to Nest 12. |
+| `@nestjs/cache-manager` 12.0.6, `cache-manager` 7.2.12, `keyv` 6.2.0, `@keyv/redis` 6.2.0 | 11, 12 | Works in memory and with Redis. `CacheInterceptor` sets `X-Cache` and skips POST, files and event streams. | Nothing. |
+
+In every database row, a request that is running a query when `app.close()` starts still gets its reply before the pool closes.
+
+This traces incoming requests with public API only. The server span ends when the response is ready, before a streamed body is sent.
+
+```ts
+// src/tracing.ts
+import { Injectable } from '@nestjs/common';
+import type { CallHandler, ExecutionContext, NestInterceptor } from '@nestjs/common';
+import { SpanKind, SpanStatusCode, context, propagation, trace } from '@opentelemetry/api';
+import type { BunAdapterOptions } from 'nestjs-bun';
+import { finalize } from 'rxjs';
+
+const tracer = trace.getTracer('app');
+const headers = { keys: (carrier: Headers) => [...carrier.keys()], get: (carrier: Headers, key: string) => carrier.get(key) ?? undefined };
+
+/** Starts a server span per request. It ends when the response is ready, before a streamed body is sent. */
+export const traceRequests: BunAdapterOptions['wrapDispatch'] = next => (request, server) => {
+  const parent = propagation.extract(context.active(), request.headers, headers);
+  const attributes = { 'http.request.method': request.method, 'url.path': new URL(request.url).pathname };
+  return tracer.startActiveSpan(request.method, { kind: SpanKind.SERVER, attributes }, parent, async span => {
+    try {
+      const response = await next(request, server);
+      span.setAttribute('http.response.status_code', response.status);
+      if (response.status >= 500) span.setStatus({ code: SpanStatusCode.ERROR });
+      return response;
+    } finally {
+      span.end();
+    }
+  });
+};
+
+/** Starts a span per controller call. Nest 12 needs it because its ES modules cannot be patched on Bun. */
+@Injectable()
+export class ControllerSpans implements NestInterceptor {
+  intercept(execution: ExecutionContext, next: CallHandler) {
+    const span = tracer.startSpan(`${execution.getClass().name}.${execution.getHandler().name}`);
+    return context.with(trace.setSpan(context.active(), span), () => next.handle()).pipe(finalize(() => span.end()));
+  }
+}
+```
+
+Pass `new BunAdapter({ wrapDispatch: traceRequests })` to `NestFactory.create`. On Nest 12, also register `ControllerSpans` as an `APP_INTERCEPTOR`.
+
 ## Dependencies and bootstrap
 
 Keep your Nest major. Remove the old platform only after the rollout is complete. See [Rollout order and the way back](#rollout-order-and-the-way-back).

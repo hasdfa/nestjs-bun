@@ -24,12 +24,6 @@ These need code changes but do not block a move.
 
 Middleware that works unchanged includes helmet, cookie-parser, compression, express-session, passport with sessions, morgan and nestjs-pino. Swagger UI through `@nestjs/swagger` and `@nestjs/throttler` also work.
 
-### Library compatibility
-
-<!-- COMPATIBILITY-TABLE:START -->
-The compatibility table for Terminus, OpenTelemetry, BullMQ, Prisma, Drizzle, TypeORM and similar libraries goes here.
-<!-- COMPATIBILITY-TABLE:END -->
-
 ## Dependencies and bootstrap
 
 Keep your Nest major. Remove the old platform only after the rollout is complete. See [Rollout order and the way back](#rollout-order-and-the-way-back).

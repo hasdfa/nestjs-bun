@@ -591,6 +591,12 @@ The release uses an ordered router inside one `Bun.serve` fetch handler. NestJS 
 
 ## Benchmarks
 
+[Version 1.2.0 HTTP comparison run and raw data](https://github.com/hasdfa/nestjs-bun/actions/runs/51654632858)
+
+The 1.2.0 code had a higher paired median throughput than `@tsgonest/platform-bun@0.20.0` on five of six HTTP workloads (1.02–1.16×) and was level on plain text (0.99×). It won 20 of 30 paired rounds. Against Fastify on Node 24 it served 1.50–2.56× as many requests per second. Fastify had lower p99 latency on plain text and POST JSON. Compared with 1.1.1, paired medians ranged from 0.94× to 1.03×. Each workload used a separate GitHub-hosted VM with Nest 12.6.3, Bun 1.5.0 and 128 HTTP/1.1 connections.
+
+### Version 1.1.1
+
 [Version 1.1.1 HTTP comparison and raw data](https://nestjs-bun-http-ff110d5.seemyslop.online/) · [Benchmark run](https://github.com/hasdfa/nestjs-bun/actions/runs/51373810885)
 
 The 1.1.1 code led `@tsgonest/platform-bun@0.20.0` in median throughput on all six HTTP workloads and won 24 of 30 paired rounds. The ValidationPipe gap was only 0.15%, effectively a tie. Each workload used a separate GitHub-hosted VM with Nest 12.6.3, Bun 1.5.0 and 128 HTTP/1.1 connections.

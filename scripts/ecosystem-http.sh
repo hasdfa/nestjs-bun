@@ -26,7 +26,7 @@ rm test/ecosystem/http/{package,tsconfig}.json
 bun install
 # Like the root project, the suites are typechecked against Nest 12 only.
 [[ $version == 11.* ]] || bun run tsc --noEmit
-(( $# )) || set -- swagger passport session compression throttler pino graphql stacked
+(( $# )) || set -- swagger passport session compression throttler pino graphql zod stacked
 failed=()
 # The suites have no .test suffix, so the root `bun test` never discovers them.
 # Each gets its own process because nestjs-pino keeps one logger per process.

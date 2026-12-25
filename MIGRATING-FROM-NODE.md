@@ -461,7 +461,7 @@ Register it first with `app.use(clientIp)`. `@Ip()` then returns the client addr
 | `@fastify/cors`, `@fastify/static`, `@fastify/view` | `enableCors()`, `useStaticAssets()`, `setViewEngine()` |
 | `@fastify/multipart` | `nestjs-bun/multipart`. See [Uploads](#uploads). |
 | `@fastify/swagger` | `SwaggerModule` from `@nestjs/swagger` |
-| Route `schema` validation and serialization | `ValidationPipe` and DTOs |
+| Route `schema` validation and serialization | `ValidationPipe` and DTOs, or [schemas](README.md#schemas-instead-of-classes) |
 | `request.raw`, `reply.raw` | `req.native`, `res.raw` |
 | `reply.code()`, `reply.header()` | `res.status()`, `res.setHeader()` |
 

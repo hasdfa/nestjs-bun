@@ -26,7 +26,7 @@ for version; do
   (
     cd "$consumer"
     "$bun_bin" add --exact "$tarball" "@nestjs/common@$version" "@nestjs/core@$version"
-    for peer in @nestjs/websockets @nestjs/microservices @nestjs/platform-socket.io @socket.io/bun-engine socket.io; do
+    for peer in @nestjs/websockets @nestjs/microservices @nestjs/platform-socket.io @socket.io/bun-engine socket.io class-validator class-transformer; do
       if [[ -e "node_modules/$peer" ]]; then
         printf 'Unexpected optional peer: %s\n' "$peer" >&2
         exit 1
@@ -63,6 +63,33 @@ for version; do
     "$bun_bin" node_modules/typescript/bin/tsc --module esnext --moduleResolution bundler --noEmit
 
     node node-guard.mjs
+
+    echo "Nest $version: validation, also bundled"
+    "$bun_bin" add --exact class-validator class-transformer
+    cat > validation.ts <<'EOF'
+import 'reflect-metadata';
+import assert from 'node:assert/strict';
+import { ValidationPipe } from '@nestjs/common';
+import { Transform } from 'class-transformer';
+import { IsInt } from 'class-validator';
+import { BunValidationPipe } from 'nestjs-bun/validation';
+class Input { count!: number }
+IsInt()(Input.prototype, 'count');
+class Doubled { count!: number }
+IsInt()(Doubled.prototype, 'count');
+Transform(({ value }) => value * 2)(Doubled.prototype, 'count');
+let original = 0;
+const transform = ValidationPipe.prototype.transform;
+ValidationPipe.prototype.transform = function (...args) { original++; return transform.apply(this, args); };
+const pipe = new BunValidationPipe({ transform: true });
+const input = await pipe.transform({ count: 1 }, { type: 'body', metatype: Input });
+assert(input instanceof Input && original === 0);
+await assert.rejects(pipe.transform({ count: 'x' }, { type: 'body', metatype: Input }));
+assert.equal((await pipe.transform({ count: 1 }, { type: 'body', metatype: Doubled })).count, 2);
+EOF
+    "$bun_bin" validation.ts
+    "$bun_bin" build validation.ts --target=bun --outfile=validation.bundle.js --external '@nestjs/microservices' --external '@nestjs/websockets' > /dev/null
+    "$bun_bin" validation.bundle.js
 
     echo "Nest $version: optional Socket.IO peers"
     # Exercise separate Socket.IO copies when Nest pins a different release.

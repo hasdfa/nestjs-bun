@@ -39,7 +39,7 @@ Native Bun HTTP and WebSocket adapters for NestJS 11 and 12, plus modules for Bu
 
 Install [`nestjs-bun`](https://www.npmjs.com/package/nestjs-bun) from the public npm registry. No registry configuration or token is required.
 
-See the [migration guide](MIGRATION.md) for upgrading from 0.3. The 1.x compatibility commitment covers the documented exports for HTTP/1, native WebSockets, SQL, Redis, microservices, multipart, cron and testing. Socket.IO and Bun’s HTTP/2 and HTTP/3 options remain experimental. Internal files under `dist/` are outside the public API.
+See the [migration guide](MIGRATION.md) for upgrading from 0.3. The 1.x compatibility commitment covers the documented exports for HTTP/1, native WebSockets, SQL, Redis, microservices, multipart, cron, validation and testing. Socket.IO and Bun’s HTTP/2 and HTTP/3 options remain experimental. Internal files under `dist/` are outside the public API.
 
 ## HTTP
 
@@ -142,6 +142,70 @@ adapter.setViewEngine({
 ```
 
 Each app uses one engine. The adapter does not provide `res.render()`, `res.locals`, `app.render()`, or streaming views.
+
+## Validation
+
+Nest's `ValidationPipe` works as usual. `class-validator` looks up the rules of a class again for every request, which can take more time than the rest of the request. `BunValidationPipe` reads them once per class:
+
+```sh
+bun add class-validator class-transformer
+```
+
+```ts
+import { BunValidationPipe } from 'nestjs-bun/validation';
+
+app.useGlobalPipes(new BunValidationPipe({ whitelist: true, transform: true }));
+```
+
+It extends `ValidationPipe` and takes the same options. Your DTO classes stay the same. In a local HTTP test with `whitelist: true`, server CPU time per request fell from 100 to 51 µs for a DTO with two fields, and from 218 to 77 µs for an order with three nested items.
+
+Values that break a rule go through Nest's own pipe, so error replies do not change. The original pipe also handles whatever the fast path does not cover, at its usual speed:
+
+- classes with `@Transform()`, `@Expose()`, `@Exclude()`, a discriminator or a `@Type()` function with parameters, and classes that contain them
+- asynchronous rules
+- the options `groups`, `always`, `strictGroups`, `skipMissingProperties`, `skipNullProperties`, `skipUndefinedProperties`, `validatorPackage` and `transformerPackage`, and every `transformOptions` field except `enableImplicitConversion`
+- values other than plain JSON-like data, such as `Buffer` or `Map`
+- subclasses that override a method such as `validate()`
+
+Custom rules run a second time when a value is invalid, so they should not have side effects. An asynchronous rule that is not declared with `async: true` runs twice for the first request. Decorators applied to a class after its first request are ignored.
+
+### Schemas instead of classes
+
+A schema library such as [Zod](https://zod.dev) or [Valibot](https://valibot.dev) is faster still, but replaces your DTO classes, and its error messages differ. On Nest 12, use the built-in `StandardSchemaValidationPipe`:
+
+```ts
+import { Body, Controller, Post, StandardSchemaValidationPipe } from '@nestjs/common';
+import { z } from 'zod';
+
+const CreateOrder = z.object({
+  name: z.string().max(80),
+  items: z.array(z.object({ sku: z.string(), qty: z.number().int().min(1) })),
+});
+type CreateOrder = z.infer<typeof CreateOrder>;
+
+@Controller('orders')
+class Orders {
+  @Post() create(@Body({ schema: CreateOrder }) order: CreateOrder) { return order; }
+}
+
+app.useGlobalPipes(new StandardSchemaValidationPipe());
+```
+
+The pipe checks only parameters that have a `schema`. Nest 11 has no such pipe. Pass a small one to the parameter, as in `@Body(new ZodPipe(CreateOrder))`:
+
+```ts
+import { BadRequestException, type PipeTransform } from '@nestjs/common';
+
+class ZodPipe<T> implements PipeTransform<unknown, T> {
+  constructor(private readonly schema: z.ZodType<T>) {}
+
+  transform(value: unknown) {
+    const result = this.schema.safeParse(value);
+    if (result.success) return result.data;
+    throw new BadRequestException(result.error.issues.map(({ path, message }) => `${path.join('.')}: ${message}`));
+  }
+}
+```
 
 ## File uploads
 

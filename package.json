@@ -40,7 +40,8 @@
     "./microservices": { "types": "./dist/microservices/index.d.ts", "import": "./dist/microservices/index.js", "default": "./dist/microservices/index.js" },
     "./cron": { "types": "./dist/cron/index.d.ts", "import": "./dist/cron/index.js", "default": "./dist/cron/index.js" },
     "./testing": { "types": "./dist/testing/inject.d.ts", "import": "./dist/testing/inject.js", "default": "./dist/testing/inject.js" },
-    "./multipart": { "types": "./dist/multipart/index.d.ts", "import": "./dist/multipart/index.js", "default": "./dist/multipart/index.js" }
+    "./multipart": { "types": "./dist/multipart/index.d.ts", "import": "./dist/multipart/index.js", "default": "./dist/multipart/index.js" },
+    "./validation": { "types": "./dist/validation/index.d.ts", "import": "./dist/validation/index.js", "default": "./dist/validation/index.js" }
   },
   "files": ["dist", "MIGRATION.md", "OPERATIONS.md", "DATA.md", "ROUTING.md", "RPC.md", "MIGRATING-FROM-NODE.md"],
   "dependencies": {
@@ -54,12 +55,16 @@
     "@nestjs/websockets": "^11.0.1 || ^12.6.0",
     "@socket.io/bun-engine": "0.1.2",
     "@types/bun": "^1.4.3",
+    "class-transformer": "^0.5.1",
+    "class-validator": ">=0.13.2",
     "reflect-metadata": "^0.1.13 || ^0.2.2",
     "rxjs": "^7.8.1",
     "socket.io": "^4.8.0"
   },
   "peerDependenciesMeta": {
     "@types/bun": { "optional": true },
+    "class-transformer": { "optional": true },
+    "class-validator": { "optional": true },
     "@nestjs/microservices": {
       "optional": true
     },

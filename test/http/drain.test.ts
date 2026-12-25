@@ -311,7 +311,7 @@ for (const forceCloseConnections of [true, false]) {
     });
     try {
       const server = adapter.listen(0, '127.0.0.1');
-      expect(() => adapter.waitForDispatches()).toThrow('beginDrain');
+      await expect(adapter.waitForDispatches()).rejects.toThrow('beginDrain');
       const original = fetch(server.bun!.url).catch(() => undefined);
       await entered[0].promise;
       adapter.beginDrain();

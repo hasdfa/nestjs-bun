@@ -4,6 +4,10 @@
 
 - Add `drainResponse` to `BunAdapter`. It builds the reply to requests refused during shutdown, which was always plain text.
 - Send `Connection: close` with those replies, as Express and Fastify do.
+- Route the full path when the `Host` header is invalid or missing. Previously the first path segment was dropped, so `GET /x/items` ran the route for `/items` and could pass a path rule in a proxy or in `wrapDispatch`.
+- Ignore a raw `#` and everything after it when matching a request path.
+- Return a rejected promise from `waitForDispatches()` instead of throwing when tracking or draining is not active.
+- Keep every `serve` option optional in projects that do not load Bun's global types.
 
 ## 1.3.0
 

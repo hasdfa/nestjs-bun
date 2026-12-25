@@ -149,7 +149,7 @@ export class BunIoAdapter extends IoAdapter {
     let accepting = true;
     const unregister = http[registerFetch](effectivePath, async (request, server) => {
       if (request.headers.get('upgrade')?.toLowerCase() !== 'websocket'
-        || new URL(request.url).searchParams.get('transport') !== 'websocket') {
+        || URL.parse(request.url)?.searchParams.get('transport') !== 'websocket') {
         return Response.json({ code: 0, message: 'Transport unknown' }, { status: 400 });
       }
       const peer = server.requestIP(request);

@@ -9,9 +9,10 @@ import { requestPath } from './router.js';
 import { tryUpgrade, websocket, websocketHandler } from './upgrade.js';
 import type { BunUpgrade, BunWsOptions, FetchHook, UpgradeFactory } from './upgrade.js';
 
-export type BunServeOptions = Pick<Bun.Serve.HostnamePortServeOptions<unknown>,
+// Partial keeps every option optional in projects without Bun's global types.
+export type BunServeOptions = Partial<Pick<Bun.Serve.HostnamePortServeOptions<unknown>,
   'tls' | 'http2' | 'http3' | 'reusePort' | 'idleTimeout' | 'maxRequestBodySize' | 'development'
-> & { unix?: string };
+>> & { unix?: string };
 
 export const beginDrain = Symbol('begin HTTP drain');
 export const trackDispatch = Symbol('track HTTP dispatch');
@@ -163,10 +164,10 @@ export class BunHttpServer extends EventEmitter {
     }
   }
 
-  waitForDispatches(): Promise<void> {
+  async waitForDispatches(): Promise<void> {
     if (this.drainTimeoutMs === undefined) throw new Error('Configure drainTimeoutMs to track HTTP dispatches');
     if (!this.draining) throw new Error('Call beginDrain() before waiting for HTTP dispatches');
-    if (!this.requests.active) return Promise.resolve();
+    if (!this.requests.active) return;
     return (this.requests.idle ??= Promise.withResolvers<void>()).promise;
   }
 

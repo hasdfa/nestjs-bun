@@ -74,7 +74,10 @@ class RequestSocket extends EventEmitter {
 }
 
 export function originalUrl(url: string) {
-  const start = url.indexOf('://') + 3;
+  // Bun leaves the URL relative when the Host header is missing or invalid.
+  const start = url.startsWith('/') ? 0 : url.indexOf('://') + 3;
+  const fragment = url.indexOf('#', start);
+  if (fragment !== -1) url = url.slice(0, fragment);
   const path = url.indexOf('/', start);
   const query = url.indexOf('?', start);
   if (query !== -1 && (path === -1 || query < path)) return '/' + url.slice(query);
@@ -148,7 +151,7 @@ export class BunRequestWrapper {
   get hostname() {
     if (this.#hostname !== undefined) return this.#hostname;
     const authority = this.headers.host;
-    if (!authority) return this.#hostname = new URL(this.native.url).hostname;
+    if (!authority) return this.#hostname = URL.parse(this.native.url)?.hostname ?? '';
     const colon = authority.indexOf(':', authority.startsWith('[') ? authority.indexOf(']') : 0);
     return this.#hostname = colon === -1 ? authority : authority.slice(0, colon);
   }

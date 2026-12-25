@@ -4,6 +4,8 @@
 
 `wrapDispatch` builds one function per adapter. It runs before body parsing, middleware, guards and controllers, including requests made by `inject()`. The wrapper receives the original Request and an optional native server. Pass both arguments through. Upgrades and Socket.IO requests intercepted by the shared listener bypass the wrapper, as do requests rejected by Bun or the drain gate.
 
+Bun leaves `request.url` relative, such as `/users?page=2`, when the `Host` header is missing or invalid, and `new URL(request.url)` then throws. Use `URL.parse(request.url)` in `wrapDispatch`, `drainResponse` and `authorize`, and handle `null`.
+
 ```ts
 import { BunAdapter } from 'nestjs-bun';
 
@@ -59,13 +61,14 @@ function coordinate(
 Register one process signal handler that calls the returned function and handles errors. Avoid a second shutdown handler per application. On Nest 11, call `beginDrain()` explicitly before closing. On Nest 12 the adapter also calls it from `beforeClose()` when `drainTimeoutMs` or Nest's `return503OnClosing` is set. Call it for every port before awaiting any hooks.
 
 - `beginDrain()` is idempotent and returns immediately. New HTTP requests and shared-port upgrades receive 503 while the listener remains open. Once native stop starts, new connections can fail at the TCP level.
+- Closing the listener refuses requests in the same way, also without `drainTimeoutMs` and with `return503OnClosing: false`. This affects requests that arrive on connections opened earlier. They skip `wrapDispatch`, so count or log them in `drainResponse`.
 - Refused requests get a plain text 503 with `Connection: close`, so that clients reconnect to another instance. Set `drainResponse` to use your own format. It runs before middleware and filters, so build the reply from the request alone, and return a new `Response` each time. The adapter adds `Connection: close`. If the function throws or returns anything else, the error is logged and the default reply is sent.
 
   ```ts
   new BunAdapter({
     drainTimeoutMs: 10_000,
-    drainResponse: request => Response.json(
-      { statusCode: 503, message: 'Service Unavailable', path: new URL(request.url).pathname },
+    drainResponse: () => Response.json(
+      { statusCode: 503, message: 'Service Unavailable' },
       { status: 503, headers: { 'retry-after': '5' } },
     ),
   });

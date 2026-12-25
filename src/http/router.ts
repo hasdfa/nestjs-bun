@@ -133,7 +133,8 @@ export class Router {
     if (kind === 'middleware') {
       if (literal === undefined) layer.matches = this.matcher(pattern, exact);
       else if (literal !== '/' || exact) {
-        layer.matches = candidate => (exact ? candidate === literal : isMounted(candidate, literal)) && noParams;
+        const inside = literal + '/';
+        layer.matches = candidate => (candidate === literal || (!exact && candidate.startsWith(inside))) && noParams;
       }
       this.middleware.push(layer);
     } else if (literal !== undefined) {

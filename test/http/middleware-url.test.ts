@@ -34,6 +34,15 @@ test('mounted middleware sees the full request URL and no baseUrl', async () => 
   expect(JSON.parse(response.headers.get('x-module')!)).toEqual(full);
 });
 
+test('mounted middleware runs for its path and below, not for a longer name', async () => {
+  const app = await create(MountedModule);
+  app.use('/api/', seen('x-mounted'));
+  const call = await listen(app);
+  for (const [path, runs] of [['/api', true], ['/api/', true], ['/api?x=1', true], ['/api/users', true], ['/apis', false], ['/ap', false], ['/x/api', false]] as const) {
+    expect([path, (await call(path)).headers.has('x-mounted')]).toEqual([path, runs]);
+  }
+});
+
 test('middleware can define req.ip for @Ip(), while assignment throws', async () => {
   let assignment: unknown;
   const app = await create(MountedModule);

@@ -22,7 +22,7 @@ socket.onmessage = ({ data }) => console.log(JSON.parse(data)); // { event: 'not
 
 ## Deploy it
 
-Run `bun install` once and commit `bun.lock`, because the image installs from the frozen lockfile.
+The image installs from the frozen `bun.lock`, so commit it after changing dependencies.
 
 ```sh
 docker build -t notes-api .

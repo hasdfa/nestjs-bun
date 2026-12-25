@@ -613,6 +613,12 @@ Postgres limited the list workload, so throughput rose little there while CPU us
 
 ### HTTP adapters
 
+[Version 1.3.0 HTTP comparison run and raw data](https://github.com/hasdfa/nestjs-bun/actions/runs/51773991880)
+
+The 1.3.0 code had a higher paired median throughput than `@tsgonest/platform-bun@0.20.0` on all six HTTP workloads (1.01–1.12×) and won 24 of 30 paired rounds. ValidationPipe was effectively a tie at 1.01×. Against Fastify on Node 24 it served 1.73–2.67× as many requests per second, with lower median p99 latency on all six. Compared with 1.2.0, paired medians ranged from 0.96× to 1.01×, within the variation between rounds. Each workload used a separate GitHub-hosted VM with Nest 12.6.3, Bun 1.5.0 and 128 HTTP/1.1 connections.
+
+### Version 1.2.0
+
 [Version 1.2.0 HTTP comparison run and raw data](https://github.com/hasdfa/nestjs-bun/actions/runs/51654632858)
 
 The 1.2.0 code had a higher paired median throughput than `@tsgonest/platform-bun@0.20.0` on five of six HTTP workloads (1.02–1.16×) and was level on plain text (0.99×). It won 20 of 30 paired rounds. Against Fastify on Node 24 it served 1.50–2.56× as many requests per second. Fastify had lower p99 latency on plain text and POST JSON. Compared with 1.1.1, paired medians ranged from 0.94× to 1.03×. Each workload used a separate GitHub-hosted VM with Nest 12.6.3, Bun 1.5.0 and 128 HTTP/1.1 connections.

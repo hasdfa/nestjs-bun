@@ -11,6 +11,11 @@ Native Bun HTTP and WebSocket adapters for NestJS 11 and 12, plus modules for Bu
 | Optional dependencies | `@nestjs/websockets` for `./ws`, `@nestjs/microservices` for `./microservices` |
 | Socket.IO peers | `@nestjs/websockets` and `@nestjs/platform-socket.io` matching Nest (`^11.0.1 || ^12.6.0`), `socket.io@^4.8.0`, `@socket.io/bun-engine@0.1.2` |
 
+## New in 1.4
+
+- `drainResponse` sets the format of replies to requests refused during [shutdown](OPERATIONS.md#coordinate-several-ports). These replies now also close the connection.
+- Requests with an invalid or missing `Host` header are routed by their full path. Earlier versions dropped the first segment, which could bypass path rules in a proxy or in `wrapDispatch`. Upgrade if you rely on such rules.
+
 ## New in 1.3
 
 - `getRedisToken()`, `getRedisPubSubToken()` and `getSqlToken()` let a `useFactory` provider inject module connections.
@@ -612,6 +617,12 @@ One application with JWT authentication, validation, Postgres and Redis, compare
 Postgres limited the list workload, so throughput rose little there while CPU use fell. Peak memory was 0.42–0.56× of Fastify's. In the mixed workload p99 latency varied too much between rounds to rank the platforms. The server had one CPU core and the databases ran on the same machine, so expect smaller gains over a real network.
 
 ### HTTP adapters
+
+[Version 1.4.0 HTTP comparison run and raw data](https://github.com/hasdfa/nestjs-bun/actions/runs/51792606384)
+
+The 1.4.0 code had a higher paired median throughput than `@tsgonest/platform-bun@0.20.0` on all six HTTP workloads (1.02–1.12×) and won 25 of 30 paired rounds. ValidationPipe was close to a tie at 1.02×. Against Fastify on Node 24 it served 1.76–2.28× as many requests per second. Fastify had lower p99 latency on plain text. Compared with 1.3.0, paired medians ranged from 0.96× to 1.06×, within the variation between rounds. Each workload used a separate GitHub-hosted VM with Nest 12.6.3, Bun 1.5.0 and 128 HTTP/1.1 connections.
+
+### Version 1.3.0
 
 [Version 1.3.0 HTTP comparison run and raw data](https://github.com/hasdfa/nestjs-bun/actions/runs/51773991880)
 

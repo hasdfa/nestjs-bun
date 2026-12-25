@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.4.0
 
 - Add `drainResponse` to `BunAdapter`. It builds the reply to requests refused during shutdown, which was always plain text.
 - Send `Connection: close` with those replies, as Express and Fastify do.

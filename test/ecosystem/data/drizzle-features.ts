@@ -11,7 +11,7 @@ import { join } from 'node:path';
 import { Pool } from 'pg';
 import { BunSqlModule, getSqlToken } from '../../../src/sql/index.js';
 import { httpApps, listen } from '../../helpers.js';
-import { database } from './services.js';
+import { database, until } from './services.js';
 
 /** A jsonb column that bun-sql in drizzle-orm 0.45 stores as JSON instead of a JSON string. */
 const bunJsonb = customType<{ data: unknown }>({
@@ -35,8 +35,12 @@ CREATE TABLE books (id serial PRIMARY KEY, author_id integer NOT NULL REFERENCES
 
 const pools: Pool[] = [];
 // Registered before database(), whose own hook drops the database under open connections.
-afterAll(() => Promise.all(pools.map(pool => pool.end())));
-const { url } = await database();
+afterAll(async () => {
+  await Promise.all(pools.map(pool => pool.end()));
+  // pool.end() resolves before its sockets close, and a dropped connection would raise an unhandled error.
+  await until(async () => await connections() === 0);
+});
+const { url, connections } = await database();
 const pool = new Pool({ connectionString: url });
 pools.push(pool);
 const node = nodePostgres({ client: pool, schema });

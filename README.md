@@ -591,6 +591,23 @@ The release uses an ordered router inside one `Bun.serve` fetch handler. NestJS 
 
 ## Benchmarks
 
+### Application with Postgres and Redis
+
+[Full results](https://nestjs-bun-120-app-benchmark.seemyslop.online/results.md) · [Raw data](https://nestjs-bun-120-app-benchmark.seemyslop.online/app-benchmark-1.2.0-raw.tar.gz) · [Benchmark run](https://github.com/hasdfa/nestjs-bun/actions/runs/51695556364) · [Method and limits](https://github.com/hasdfa/nestjs-bun/blob/main/bench/app/README.md)
+
+One application with JWT authentication, validation, Postgres and Redis, compared with the same code on Fastify and Node 24. Values are median ratios over ten paired rounds.
+
+| Workload | Requests/s, same drivers | Requests/s, Bun SQL and Redis | Server CPU per request, same drivers | Server CPU per request, Bun SQL and Redis |
+| --- | ---: | ---: | ---: | ---: |
+| Read cached in Redis | 2.24× | 2.29× | 0.45× | 0.44× |
+| List from Postgres | 1.10× | 1.16× | 0.64× | 0.52× |
+| Create in Postgres | 1.44× | 1.81× | 0.69× | 0.55× |
+| Mixed, 80/15/5 | 1.61× | 1.98× | 0.57× | 0.49× |
+
+Postgres limited the list workload, so throughput rose little there while CPU use fell. Peak memory was 0.42–0.56× of Fastify's. In the mixed workload p99 latency varied too much between rounds to rank the platforms. The server had one CPU core and the databases ran on the same machine, so expect smaller gains over a real network.
+
+### HTTP adapters
+
 [Version 1.2.0 HTTP comparison run and raw data](https://github.com/hasdfa/nestjs-bun/actions/runs/51654632858)
 
 The 1.2.0 code had a higher paired median throughput than `@tsgonest/platform-bun@0.20.0` on five of six HTTP workloads (1.02–1.16×) and was level on plain text (0.99×). It won 20 of 30 paired rounds. Against Fastify on Node 24 it served 1.50–2.56× as many requests per second. Fastify had lower p99 latency on plain text and POST JSON. Compared with 1.1.1, paired medians ranged from 0.94× to 1.03×. Each workload used a separate GitHub-hosted VM with Nest 12.6.3, Bun 1.5.0 and 128 HTTP/1.1 connections.

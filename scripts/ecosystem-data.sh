@@ -32,7 +32,7 @@ bun node_modules/prisma7/build/index.js generate --schema test/ecosystem/data/pr
 (cd test/ecosystem/data/prisma8 && bun --bun prisma contract emit --no-interactive)
 # Like the root project, the suites are typechecked against Nest 12 only.
 [[ $version == 11.* ]] || bun run tsc --noEmit
-(( $# )) || set -- terminus opentelemetry bullmq prisma7 prisma8 drizzle typeorm config schedule event-emitter cqrs cache-manager
+(( $# )) || set -- terminus opentelemetry bullmq prisma7 prisma8 drizzle drizzle-features typeorm config schedule event-emitter cqrs cache-manager
 failed=()
 # The suites have no .test suffix, so the root `bun test` never discovers them.
 # Each gets its own process because OpenTelemetry registers global state.

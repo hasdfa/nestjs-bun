@@ -38,7 +38,7 @@ Each row was tested in an application on `BunAdapter` with Bun 1.5.0, Nest 11.2.
 | The same with `Bun.RedisClient` | 11, 12 | Works through BullMQ's wrapper. An unwrapped client is mistaken for options, which default to `127.0.0.1:6379`. | Pass `createBunRedisClient(client)` from `bullmq` as the connection. Call its `quit()` after `app.close()`. To reuse the settings of `BunRedisModule`, inject `getRedisToken()` into the factory and wrap `await client.duplicate()`. Do not wrap the module's own client, because BullMQ treats its shutdown as a lost connection. |
 | Prisma 8.0.1 (`@prisma/orm-postgres`) | 11, 12 | Works: CRUD, rollback, shutdown. `prisma contract emit` and `prisma db init` run on Bun. | Call `close()` in `onApplicationShutdown`. |
 | Prisma 7.10.1 (`@prisma/client`, `@prisma/adapter-pg`) | 11, 12 | Works: CRUD, rollback, shutdown. `prisma generate` runs on Bun. | Set `runtime = "bun"` in the generator. Call `$disconnect()` in `onApplicationShutdown`. |
-| `drizzle-orm` 0.45.4 with `bun-sql` | 11, 12 | Works: CRUD, rollback, shutdown. | Pass the client from `BunSqlModule` to `drizzle({ client })`. The module closes it. |
+| `drizzle-orm` 0.45.4 with `bun-sql` | 11, 12 | Works: CRUD, relational queries, savepoints, migrations, shutdown. JSON columns and string timestamps need care. | Pass the client from `BunSqlModule` to `drizzle({ client })`. The module closes it. Read [Drizzle on Bun SQL](#drizzle-on-bun-sql) first. |
 | `drizzle-orm` 0.45.4 with `node-postgres` (`pg` 8.23.1) | 11, 12 | Works: CRUD, rollback, shutdown. | Call `pool.end()` in `onApplicationShutdown`. |
 | `@nestjs/typeorm` 12.0.4, `typeorm` 1.1.4, `pg` 8.23.1 | 11, 12 | Works: CRUD, rollback, shutdown. | Nothing. |
 | `@nestjs/config` 12.1.2 | 11, 12 | Works. Bun loads `.env` before Nest starts, so its values win over a custom `envFilePath`. | Start with `bun --no-env-file` when you use a custom `envFilePath` beside a `.env`. |
@@ -100,6 +100,47 @@ export class ControllerSpans implements NestInterceptor {
 ```
 
 Pass `new BunAdapter({ wrapDispatch: traceRequests })` to `NestFactory.create`, then call `app.use(trackRoute)` before `app.listen()`. On Nest 12, also register `ControllerSpans` as an `APP_INTERCEPTOR`.
+
+### Drizzle on Bun SQL
+
+Inject the module's pool into a factory:
+
+```ts
+import { drizzle } from 'drizzle-orm/bun-sql';
+import { getSqlToken } from 'nestjs-bun/sql';
+
+export const DRIZZLE = Symbol('drizzle');
+export const drizzleProvider = {
+  provide: DRIZZLE,
+  inject: [getSqlToken()],
+  useFactory: (client: Bun.SQL) => drizzle({ client, schema }),
+};
+```
+
+The `bun-sql` driver of `drizzle-orm` 0.45.4 differs from `node-postgres` in these ways:
+
+- **`json()` and `jsonb()` columns store a JSON string instead of the JSON value.** Drizzle reads it back correctly, but SQL operators such as `meta->>'key'` return `NULL`, and other clients see a string. Use the column below.
+- **`timestamp({ withTimezone: true, mode: 'string' })` returns the wrong offset** unless the process runs in UTC. Use the default `Date` mode or set `TZ=UTC`.
+- **The SQLSTATE of a database error is in `error.cause.errno`,** where `pg` has it in `error.cause.code`. A check such as `code === '23505'` stops matching.
+- **`db.execute()` returns the rows as an array** with a `count`, without `rows` and `rowCount`.
+
+```ts
+import { sql } from 'drizzle-orm';
+import { customType } from 'drizzle-orm/pg-core';
+
+export const bunJsonb = customType<{ data: unknown }>({
+  dataType: () => 'jsonb',
+  toDriver: value => sql`${JSON.stringify(value)}::text::jsonb`,
+});
+```
+
+Repair the rows that the default column wrote with one statement per column. Run it only while the default column has written every string in it. A string that was stored correctly makes the statement fail or changes its type:
+
+```sql
+UPDATE notes SET meta = (meta #>> '{}')::jsonb WHERE jsonb_typeof(meta) = 'string';
+```
+
+If your schema relies on JSON columns, keeping `drizzle-orm/node-postgres` avoids all four differences. In a manual check, `drizzle-orm` 1.0.0-rc.6 stored JSON correctly and rejected string timestamps with an error.
 
 ## Dependencies and bootstrap
 

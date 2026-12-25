@@ -5,6 +5,7 @@
 - Export `getRedisToken`, `getRedisPubSubToken` and `getSqlToken`, so that `useFactory` providers can inject module connections.
 - Set `req.route.path` to the matched route pattern before guards and handlers run. It is empty when no route answered the request.
 - Add a library compatibility table and an OpenTelemetry tracing recipe to the migration guide, tested on Nest 11 and 12.
+- Document how Drizzle's `bun-sql` driver differs from `node-postgres`, including JSON columns stored as strings, with a tested workaround.
 - Add an application benchmark with Postgres and Redis against Express and Fastify on Node.js.
 
 ## 1.2.0

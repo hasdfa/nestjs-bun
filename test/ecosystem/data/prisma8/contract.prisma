@@ -1,0 +1,13 @@
+// use prisma-8
+
+capabilities {
+  +postgres18
+  +postgresDriver
+}
+
+model Item {
+  id    Int    @id @default(autoincrement())
+  title String @unique
+
+  @@map("items")
+}

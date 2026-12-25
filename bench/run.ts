@@ -142,6 +142,7 @@ function targets(): Task[] {
     if (httpScenario) {
       if (scenario === httpScenario) {
         for (const target of http) if (target.adapter !== 'raw') work.push({ scenario, target });
+        if (scenario === 'validated') work.push({ scenario, target: { runtime: 'Bun', adapter: 'nestjs-bun/validation' } });
       }
       continue;
     }

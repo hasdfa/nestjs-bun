@@ -4,7 +4,7 @@ import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
 import { NestFactory } from '@nestjs/core';
 import type { AbstractHttpAdapter } from '@nestjs/core';
-import type { INestApplication, WebSocketAdapter } from '@nestjs/common';
+import type { INestApplication, ValidationPipe, WebSocketAdapter } from '@nestjs/common';
 import { Input, Fixture, chainMiddleware, pipe } from './fixture.js';
 import type { Store } from './fixture.js';
 import { scenarios, sqlQuery, redisKey, redisValue, jsonBody, textBody } from './scenarios.js';
@@ -151,13 +151,19 @@ async function nest() {
   let wsMode: WsMode | undefined;
   let setupWs: ((app: INestApplication) => void) | undefined;
   const parserDisabled = adapterName === 'nestjs-bun/no-parser' || adapterName === 'native-routes';
-  if (adapterName === 'nestjs-bun' || adapterName === 'npm' || parserDisabled) {
+  if (adapterName === 'nestjs-bun' || adapterName === 'nestjs-bun/validation' || adapterName === 'npm' || parserDisabled) {
     const moduleUrl = adapterName === 'native-routes'
       ? pathToFileURL(requireEnv('PLATFORM_BUN_NATIVE_DIST') + '/http/index.js').href
       : new URL(adapterName === 'npm' ? '../../.tmp/package/dist/http/index.js' : '../../dist/http/index.js', import.meta.url).href;
     const { BunAdapter }: { BunAdapter: new (options: { serve: { development: boolean } }) => AbstractHttpAdapter }
       = await import(moduleUrl);
     adapter = new BunAdapter({ serve: { development: false } });
+    if (adapterName === 'nestjs-bun/validation') {
+      const { BunValidationPipe }: { BunValidationPipe: typeof ValidationPipe } =
+        await import(new URL('../../dist/validation/index.js', import.meta.url).href);
+      const fast = new BunValidationPipe({ whitelist: true });
+      pipe.transform = (value, metadata) => fast.transform(value, metadata);
+    }
     if (scenario === 'ws') {
       const { BunWsAdapter }: { BunWsAdapter: new (app: INestApplication) => WebSocketAdapter } =
         await import(new URL('../../dist/ws/index.js', import.meta.url).href);

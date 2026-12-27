@@ -5,7 +5,7 @@ import { APP_PIPE } from '@nestjs/core';
 import { Expose, Transform, Type } from 'class-transformer';
 import {
   Allow, ArrayMaxSize, IsArray, IsBoolean, IsDate, IsEmail, IsIn, IsInt, IsNumber, IsOptional, IsString, Length, Max, MaxLength, Min,
-  ValidateBy, ValidateIf, ValidateNested, registerDecorator,
+  Validate, ValidateBy, ValidateIf, ValidateNested, ValidatorConstraint, registerDecorator, useContainer,
 } from 'class-validator';
 import { BunValidationPipe } from '../../src/validation/index.js';
 import { httpApps, listen } from '../helpers.js';
@@ -45,6 +45,15 @@ class Exposed { @Expose({ name: 'full_name' }) @IsString() name!: string }
 class WithTransformed { @ValidateNested() @Type(() => Transformed) child!: Transformed }
 class Discriminated { @ValidateNested() @Type(() => Item, { discriminator: { property: 'kind', subTypes: [{ value: Item, name: 'item' }] } }) child!: Item }
 class Matching { @IsString() a!: string; @ValidateBy({ name: 'matches', validator: { validate: (value, args) => value === (args!.object as Matching).a } }) b!: string }
+
+class Conditional {
+  @ValidateIf((value: Conditional) => value.on === true) @ValidateNested() @Type(() => Item) item?: Item;
+  @ValidateIf((value: Conditional) => value.on === true) @ValidateNested({ each: true }) @Type(() => Item) items?: Item[];
+  // Sees the unknown fields of `later`, which is validated after it.
+  @ValidateIf((value: Conditional) => !(value.later as { other?: unknown } | undefined)?.other) @IsInt() count?: number;
+  @IsOptional() @ValidateNested() @Type(() => Order) later?: Order;
+  @Allow() on?: unknown;
+}
 
 const optionSets: ValidationPipeOptions[] = [
   {}, { whitelist: true }, { transform: true }, { transform: true, whitelist: true }, { whitelist: true, forbidNonWhitelisted: true },
@@ -87,6 +96,10 @@ const cases: [new () => object, () => unknown][] = [
   [Exposed, () => some({ full_name: () => 'x', name: () => 'y' })],
   [WithTransformed, () => some({ child: () => ({ name: ' x ' }) })],
   [Discriminated, () => some({ child: () => ({ kind: 'item', ...good() }) })],
+  [Conditional, () => some({
+    on: () => pick([true, false]), item: () => ({ ...good(), other: 1 }), items: list(() => ({ ...good(), other: 1 })), count: () => pick<unknown>([1, 'x']),
+    later: () => ({ name: 'Ada', items: [{ ...good(), other: 1 }], total: 1, other: random(2) }),
+  })],
   [Matching, () => some({ a: () => 'a', b: () => 'a' })],
 ];
 
@@ -168,6 +181,15 @@ test('valid values take the fast path, and unsupported features take the origina
   expect(await new Custom().transform({ name: 1 }, { type: 'body', metatype: Base })).toEqual({ name: 1 });
 });
 
+test('unknown fields of a nested object stay when a condition skips its validation', async () => {
+  const input = () => ({ on: false, item: { ...good(), other: 1 }, items: [{ sku: 1, other: 1 }], count: 1 });
+  for (const options of [{ whitelist: true }, { whitelist: true, transform: true }, { whitelist: true, forbidNonWhitelisted: true }]) {
+    const pipe = new BunValidationPipe(options);
+    expect(await pipe.transform(input(), { type: 'body', metatype: Conditional })).toMatchObject({ item: { other: 1 }, items: [{ sku: 1, other: 1 }] });
+    expect(await usesOriginal(pipe, input(), Conditional)).toBe(false);
+  }
+});
+
 test('asynchronous rules run once per request and still reject', async () => {
   let calls = 0;
   const free = (async: boolean): PropertyDecorator => (target, propertyName) => registerDecorator({
@@ -186,6 +208,143 @@ test('asynchronous rules run once per request and still reject', async () => {
     await expect(send('taken')).rejects.toMatchObject({ response: { message: ['taken'] } });
     expect(calls).toBe(2);
   }
+});
+
+/** Runs the same steps with both pipes, on fresh classes, and expects the same results. */
+async function same(run: (Pipe: typeof ValidationPipe) => unknown) {
+  const results: unknown[] = [];
+  for (const Pipe of [ValidationPipe, BunValidationPipe]) {
+    results.push(await Promise.resolve().then(() => run(Pipe)).catch(error => error.getResponse?.() ?? String(error)));
+  }
+  expect(describe(results[1])).toEqual(describe(results[0]));
+  return results[1];
+}
+const body = (metatype: new () => object): ArgumentMetadata => ({ type: 'body', metatype });
+
+test('a condition of the parent sees the unknown fields of a nested object', async () => {
+  class Child { @IsString() a!: string }
+  class Parent {
+    @ValidateIf((parent: Parent) => 'other' in parent.child) @IsInt() count!: number;
+    @ValidateNested() @Type(() => Child) child!: Child;
+  }
+  expect(await same(Pipe => new Pipe({ whitelist: true }).transform({ count: 'bad', child: { a: 'x', other: 1 } }, body(Parent))))
+    .toMatchObject({ statusCode: 400 });
+});
+
+test('options and methods that a subclass sets after super() apply, and so do later changes', async () => {
+  class Dto { @IsString({ groups: ['admin'] }) label!: string }
+  const send = (pipe: ValidationPipe) => pipe.transform({ label: 'x', extra: 1 }, body(Dto));
+  expect(await same(Pipe => send(new class extends Pipe {
+    constructor() { super({ transform: true }); Object.assign(this.validatorOptions, { groups: ['user'], forbidUnknownValues: true }); }
+  }()))).toMatchObject({ statusCode: 400 });
+  expect(await same(Pipe => send(new class extends Pipe {
+    protected override validate = () => [{ property: 'label', constraints: { custom: 'rejected' } }];
+  }()))).toMatchObject({ message: ['rejected'] });
+  class Count { @IsInt() count!: number }
+  await same(async Pipe => {
+    const transformOptions = { enableImplicitConversion: true };
+    const pipe = new Pipe({ transform: true, transformOptions });
+    const first = await pipe.transform({ count: '1' }, body(Count));
+    transformOptions.enableImplicitConversion = false;
+    return [first, await pipe.transform({ count: '2' }, body(Count)).catch(error => error.message)];
+  });
+  await same(Pipe => new Pipe({ transform: true, transformOptions: { exposeUnsetFields: undefined } }).transform({ count: 1, note: undefined }, body(Count)));
+});
+
+test('constraint classes come from the container for each value', async () => {
+  @ValidatorConstraint({ name: 'policy' })
+  class Policy { constructor(private readonly allowed = false) {} validate() { return this.allowed; } }
+  class Dto { @Validate(Policy) input!: string }
+  try {
+    const result = await same(async Pipe => {
+      let requests = 0;
+      useContainer({ get: (type: unknown) => type === Policy ? new Policy(++requests === 1) : undefined }, { fallback: true });
+      const pipe = new Pipe({ transform: true });
+      const send = () => pipe.transform({ input: 'x' }, body(Dto)).then(() => 'accepted', () => 'rejected');
+      return [await send(), await send()];
+    });
+    expect(result).toEqual(['accepted', 'rejected']);
+  } finally {
+    useContainer(undefined as never);
+  }
+});
+
+test('an error of a condition is not hidden by a second attempt', async () => {
+  expect(await same(Pipe => {
+    let calls = 0;
+    class Dto { @ValidateIf(() => { if (++calls === 1) throw new Error('lookup failed'); return true; }) @IsString() name!: string }
+    return new Pipe().transform({ name: 'Ada' }, body(Dto));
+  })).toBe('Error: lookup failed');
+});
+
+test('a @Type() function runs for each value', async () => {
+  class A { @Allow() n!: unknown }
+  class B { @IsInt() n!: number }
+  await same(async Pipe => {
+    let type: typeof A | typeof B = A;
+    class Dto { @ValidateNested() @Type(() => type) item!: unknown }
+    const pipe = new Pipe({ transform: true });
+    const send = () => pipe.transform({ item: { n: 'x' } }, body(Dto)).catch(error => error.message);
+    const first = await send();
+    type = B;
+    return [first, await send()];
+  });
+  class ByValue {
+    @Allow() @Type((context = undefined as { object: { kind?: string } } | undefined) => context?.object.kind === 'number' ? Number : String) value!: unknown;
+  }
+  await same(Pipe => new Pipe({ transform: true }).transform({ kind: 'number', value: '4' }, body(ByValue)));
+  class Broken { @Allow() note!: string; @Allow() @Type(() => { throw new Error('not ready'); }) plugin?: unknown }
+  await same(Pipe => new Pipe({ transform: true }).transform({ note: 'x' }, body(Broken)));
+  await same(Pipe => new Pipe({ transform: true }).transform({ plugin: {} }, body(Broken)));
+});
+
+test('DTO classes are constructed as often as by the stock pipe', async () => {
+  let id = 0;
+  class Trimmed { id = ++id; #email = ''; @Allow() set email(value: string) { this.#email = value.trim(); } get email() { return this.#email; } }
+  class Labels { id = ++id; @Allow() labels!: { en: string } }
+  class Dated { @Allow() stamp = { id: ++id, at: new Date(0) } }
+  class Dropped { @Allow() ok = true; @Type(() => Trimmed) other?: Trimmed }
+  class Unsupported { @Transform(({ value }) => value) x?: number }
+  class First { @Allow() @Type(() => Second) second?: unknown; @Allow() @Type(() => Unsupported) item?: Unsupported }
+  class Second { id = ++id; @Allow() @Type(() => First) first?: First }
+  const implicit = { transform: true, transformOptions: { enableImplicitConversion: true } };
+  for (const [metatype, value, options] of [
+    [Trimmed, { email: ' a ' }, { transform: true }], [Labels, { labels: { en: 'x' } }, implicit], [Dated, {}, { whitelist: true }],
+    [Dropped, { other: {} }, { whitelist: true }], [First, {}, { transform: true }], [Second, { first: {} }, { transform: true }],
+  ] as const) {
+    await same(async Pipe => { id = 0; return [await new Pipe(options).transform(structuredClone(value), body(metatype)), id]; });
+  }
+});
+
+test('collections, numeric names and repeated decorators behave as in the libraries', async () => {
+  class Tags extends Array<string> {}
+  class Codes extends Set<string> {}
+  class Collections { @Allow() @Type(() => Tags) tags!: Tags; @Allow() @Type(() => Codes) codes!: Codes }
+  await same(async Pipe => {
+    const { tags, codes } = await new Pipe({ transform: true }).transform({ tags: ['a'], codes: ['a', 'a'] }, body(Collections));
+    return [tags.constructor.name, codes instanceof Set, [...codes]];
+  });
+  const visits: string[] = [];
+  const visit = (name: string) => ValidateIf(() => { visits.push(name); return true; });
+  class Row { @visit('2') @Allow() 2!: string; @visit('1') @Allow() 1!: string }
+  class Twice { @ValidateNested() @ValidateNested() @Type(() => Row) row!: Row }
+  const append = ValidateBy({ name: 'append', validator: { validate: (item, args) => { if (item === 'a') args!.value.push('b'); visits.push(item); return true; } } }, { each: true });
+  class Appended { @append items!: string[] }
+  for (const [metatype, value] of [[Row, { 1: 'x', 2: 'y' }], [Twice, { row: { 1: 'x' } }], [Appended, { items: ['a'] }]] as const) {
+    await same(async Pipe => { visits.length = 0; await new Pipe({ transform: true }).transform(structuredClone(value), body(metatype)); return [...visits]; });
+  }
+  class Base { @Type(() => Number) value: unknown = '5' }
+  class Derived extends Base { @Type(() => String) override value: unknown = '5' }
+  class Form { @Allow() @Type(() => Base) item = new Derived() }
+  await same(Pipe => new Pipe({ whitelist: true }).transform({}, body(Form)));
+});
+
+test('request-scoped pipes leave nothing behind', async () => {
+  const { defaultMetadataStorage } = await import('class-transformer/cjs/storage.js' as string);
+  await new BunValidationPipe().transform({ a: 'x' }, body(Matching)).catch(() => {});
+  const before = defaultMetadataStorage._typeMetadatas.size;
+  for (let index = 0; index < 5; index++) await new BunValidationPipe().transform({ a: 'x', b: 'x' }, body(Matching));
+  expect(defaultMetadataStorage._typeMetadatas.size).toBe(before);
 });
 
 test('the pipe works as a global provider, on a parameter and for query strings', async () => {

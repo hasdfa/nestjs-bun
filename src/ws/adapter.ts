@@ -162,7 +162,7 @@ export class BunWsAdapter extends AbstractWsAdapter<BunWsServer, BunWsClient, Ga
   }
 
   bindMessageHandlers(client: BunWsClient, handlers: WsMessageHandler[], transform: (result: unknown) => Observable<unknown>) {
-    const callbacks = new Map(handlers.map(handler => [handler.message, handler]));
+    const callbacks = new Map<string | number, WsMessageHandler>(handlers.map(handler => [handler.message, handler]));
     const enqueue = this.messageQueue(client);
     fromEvent<WsMessage>(client, 'message').pipe(takeUntil(fromEvent(client, 'disconnect')))
       .subscribe(({ data, event, [ackKey]: ack }) => {

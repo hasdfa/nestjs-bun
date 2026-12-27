@@ -2,6 +2,7 @@ import { afterEach, expect, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
+import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { Body, Controller, Get, Module, Post } from '@nestjs/common';
@@ -579,4 +580,33 @@ test('direct close drains Socket.IO clients and a replacement listener gets its 
   await disconnected;
   shim.listen(Number(new URL(url).port), '127.0.0.1');
   expect(await openClient(url).timeout(1_000).emitWithAck('echo', 'again')).toBe('again');
+});
+
+test('the request looks like the one of the stock adapter, and header hooks run', async () => {
+  @WebSocketGateway({ transports: ['websocket'] })
+  class Hooks {
+    afterInit(server: Server) {
+      server.engine.on('initial_headers', (headers: Record<string, unknown>) => { headers['set-cookie'] = ['a=1', 'b=2']; });
+      server.engine.on('headers', (headers: Record<string, unknown>) => { headers['x-hook'] = 'yes'; });
+    }
+    @SubscribeMessage('request')
+    request(@ConnectedSocket() { request, handshake }: Socket) {
+      return { url: request.url, handshake: handshake.url, peer: request.socket.remoteAddress };
+    }
+  }
+  const { app } = await appFor([Hooks]);
+  await app.listen(0, '127.0.0.1');
+  const url = await app.getUrl();
+  const client = io(url, { transports: ['websocket'], reconnection: false });
+  clients.add(client);
+  const result = await client.timeout(2_000).emitWithAck('request');
+  expect(result).toEqual({ url: expect.stringMatching(/^\/socket\.io\/\?/), handshake: expect.stringMatching(/^\/socket\.io\/\?/), peer: '127.0.0.1' });
+  const head = await new Promise<string>((resolve, reject) => {
+    const { hostname, port } = new URL(url);
+    const socket = connect(Number(port), hostname, () => socket.write('GET /socket.io/?EIO=4&transport=websocket HTTP/1.1\r\nHost: x\r\n'
+      + 'Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n'));
+    socket.once('data', data => { resolve(data.toString().toLowerCase()); socket.destroy(); }).once('error', reject);
+  });
+  expect(head).toContain('x-hook: yes');
+  expect(head.match(/set-cookie: \w=\d/g)).toEqual(['set-cookie: a=1', 'set-cookie: b=2']);
 });

@@ -7,7 +7,7 @@ import type { BunUpgrade } from '../http/upgrade.js';
 export const ackKey = Symbol('ack');
 export const isClosing = Symbol('server is closing');
 export const handshakes = Symbol('pending handshakes');
-export type WsMessage = { event: string; data?: unknown; [ackKey]?: (response?: unknown) => void };
+export type WsMessage = { event: string | number; data?: unknown; [ackKey]?: (response?: unknown) => void };
 
 let serverId = 0;
 
@@ -54,7 +54,7 @@ export class BunWsServer extends EventEmitter {
         } catch {
           return;
         }
-        if (message && typeof message === 'object' && 'event' in message && typeof message.event === 'string') {
+        if (message && typeof message === 'object' && 'event' in message && ['string', 'number'].includes(typeof message.event)) {
           const id = 'id' in message ? message.id : undefined;
           if (typeof id === 'string' || (typeof id === 'number' && Number.isFinite(id))) {
             const peer = client;

@@ -539,3 +539,19 @@ test('two gateways on an owned port share a listener and app.close releases it',
   const rebound = Bun.serve({ port, hostname: '127.0.0.1', fetch: () => new Response() });
   await rebound.stop(true);
 });
+
+test('numeric events reach their handlers, and close() without a code sends none', async () => {
+  @WebSocketGateway({ path: '/numeric' })
+  class Numeric {
+    @SubscribeMessage(42 as never) answer() { return { event: 'answer', data: 42 }; }
+    @SubscribeMessage('close') close(@ConnectedSocket() client: BunWsClient) { client.close(); }
+  }
+  const app = await appFor([Numeric]);
+  await app.listen(0, '127.0.0.1');
+  const client = await connect((await app.getUrl()).replace('http', 'ws') + '/numeric');
+  client.send(42 as never);
+  await waitForFrames(client.frames, 1);
+  expect(JSON.parse(client.frames[0]!)).toEqual({ event: 'answer', data: 42 });
+  client.send('close');
+  expect((await client.closed).code).toBe(1005);
+});

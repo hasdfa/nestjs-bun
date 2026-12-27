@@ -1,3 +1,4 @@
+import type { EventEmitter } from 'node:events';
 import { createRequire } from 'node:module';
 import { Logger } from '@nestjs/common';
 import type { INestApplication } from '@nestjs/common';
@@ -8,6 +9,7 @@ import type { Server as BunEngine } from '@socket.io/bun-engine';
 import { Server } from 'socket.io';
 import type { ServerOptions } from 'socket.io';
 import { BunAdapter } from '../http/bun-adapter.js';
+import { originalUrl } from '../http/request.js';
 import { mountPath, requestPath } from '../http/router.js';
 import { maxWebSocketPayloadLength, registerFetch } from '../http/server-shim.js';
 import type { BunHttpServer } from '../http/server-shim.js';
@@ -135,13 +137,28 @@ export class BunIoAdapter extends IoAdapter {
       throw new Error(`BunIoAdapter requires @socket.io/bun-engine ${engineVersion}, found ${version}. ${ownPort}`);
     }
     const { Server: Engine } = require('@socket.io/bun-engine') as typeof import('@socket.io/bun-engine');
-    const engine = new Engine({ path: effectivePath, maxHttpBufferSize, pingInterval, pingTimeout });
+    const engine: BunEngine = new Engine({
+      path: effectivePath, maxHttpBufferSize, pingInterval, pingTimeout,
+      editHandshakeHeaders(responseHeaders, request) {
+        for (const event of ['initial_headers', 'headers']) {
+          const headers: Record<string, string | string[]> = {};
+          (engine as unknown as EventEmitter).emit(event, headers, request);
+          for (const [name, value] of Object.entries(headers)) {
+            responseHeaders.delete(name);
+            for (const item of [value].flat()) responseHeaders.append(name, item);
+          }
+        }
+      },
+    });
     const io = new Server({ ...ioOptions, path: effectivePath, serveClient: false, transports: ['websocket'] });
     const addresses = new WeakMap<Request, string>();
     engine.on('connection', (socket, request) => {
       patchHeartbeat(socket);
       socket.request.connection.encrypted = new URL(request.url).protocol === 'https:';
-      Object.assign(socket, { remoteAddress: addresses.get(request) });
+      const remoteAddress = addresses.get(request);
+      Object.assign(socket, { remoteAddress });
+      // Node's request has a relative URL and its peer in both properties.
+      Object.assign(socket.request, { url: originalUrl(request.url), socket: Object.assign(socket.request.connection, { remoteAddress }) });
     });
     io.bind(engine);
 

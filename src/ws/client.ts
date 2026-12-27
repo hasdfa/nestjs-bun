@@ -31,7 +31,8 @@ export class BunWsClient<T = unknown> extends EventEmitter {
     }
     return status;
   }
-  close(code?: number, reason?: string) { this.socket.close(code, reason); }
+  /** Without a code, the client sees 1005 as with `ws`. */
+  close(code = 1005, reason?: string) { this.socket.close(code, reason); }
   terminate() { this.socket.terminate(); }
   get readyState() { return this.socket.readyState; }
   subscribe(topic: string) { return this.socket.subscribe(this.topicPrefix + topic); }

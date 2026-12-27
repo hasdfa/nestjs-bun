@@ -172,7 +172,9 @@ Values that break a rule go through Nest's own pipe, so error replies do not cha
 - values other than plain JSON-like data, such as `Buffer` or `Map`
 - subclasses that override a method such as `validate()`
 
-Custom rules run a second time when a value is invalid, so they should not have side effects. An asynchronous rule that is not declared with `async: true` runs twice for the first request. Decorators applied to a class after its first request are ignored.
+Custom rules run a second time when a value is invalid, so they should not have side effects. An asynchronous rule that is not declared with `async: true` runs twice for the first request. Errors that a condition, rule or DTO constructor throws reach the client as with `ValidationPipe`.
+
+Decorators applied to a class after the first request that used it, or used a class containing it, are ignored. Keep `ValidationPipe` if you replace class-validator's `Validator` through `useContainer()`, or if another pipe in the application sets `validatorPackage` or `transformerPackage`.
 
 ### Schemas instead of classes
 
@@ -253,7 +255,7 @@ const app = await NestFactory.create(UploadModule, new BunAdapter({ serve: { max
 await app.listen(3000);
 ```
 
-Set `dest` or `storage: diskStorage(...)` to stream files to disk. Without either, the interceptor uses `memoryStorage()` and exposes each file's `buffer`. Disk uploads expose `destination`, `filename`, and `path`. With disk storage, Nest's `FileTypeValidator` requires `fallbackToMimetype: true` to validate using the client-supplied MIME type. Set `fileFilter(req, file, cb)` to skip a file with `cb(null, false)`.
+Set `dest` or `storage: diskStorage(...)` to stream files to disk. Without either, the interceptor uses `memoryStorage()` and exposes each file's `buffer`. Disk uploads expose `destination`, `filename`, and `path`. With disk storage, Nest's `FileTypeValidator` requires `fallbackToMimetype: true` to validate using the client-supplied MIME type. Set `fileFilter(req, file, cb)` to skip a file with `cb(null, false)`. A skipped file does not count towards `maxCount` or `fileSize`. In `fileFilter` and storage callbacks, `req.body` holds the text fields sent before the file.
 
 Interceptor options override `MultipartModule.register()` defaults. Limit objects merge by key, and a local `dest` overrides module storage. Set `limits` to an object or a function receiving the request. Limits are inclusive.
 

@@ -1,5 +1,40 @@
 # Changelog
 
+## Unreleased
+
+Security-relevant fixes:
+
+- `BunValidationPipe` with `whitelist` removed the unknown fields of nested objects too early. A condition or rule of the parent that reads such a field could accept a body that `ValidationPipe` rejects. The fields also disappeared when `@ValidateIf()` skipped the nested object.
+- `BunValidationPipe` ignored options that a subclass sets after `super()`, and methods that it overrides with class fields.
+- `BunValidationPipe` kept the first instance of a constraint class from the class-validator container and used it for later requests.
+- `enableCors({ origin: undefined })` allowed every origin. It now sends no CORS headers, as on Express.
+- With `strictTrailingSlash`, middleware bound with `forRoutes(Controller)` did not run for the root route of the controller.
+
+Validation:
+
+- Errors of conditions, rules and DTO constructors are no longer hidden by a second attempt.
+- `@Type()` functions run for each value. One that throws no longer breaks requests without its field.
+- Pipes share the rules they have read, so request-scoped pipes neither read them again nor use more memory with each request.
+
+HTTP:
+
+- Decode gzip, deflate and Brotli bodies, and bodies in the charset they declare. Unknown encodings and charsets get 415.
+- Answer 413 to URL-encoded bodies with more than 1000 fields. The rest was dropped without an error.
+- `app.use()` accepts lists of paths and regular expressions. Such middleware ran for every path.
+- Support `next('route')`, and a trailing slash after optional route groups.
+- Encode the `Location` header, keep `rawBody` when parsing fails, and send error replies as JSON on routes with another `@Header('content-type')`.
+- Call the error handler of a `StreamableFile` that fails while it is sent, and check that the file can be read on HEAD requests.
+
+Uploads:
+
+- `fileFilter` and storage callbacks can read the text fields sent before the file. Skipped files no longer count towards `maxCount` and `fileSize`.
+- The default type of a file is `text/plain`, other `multipart/*` types get 415, and declared charsets and `%22` in file names are decoded.
+
+WebSocket:
+
+- Numeric `@SubscribeMessage()` patterns work with `BunWsAdapter`, and `client.close()` without a code sends none.
+- Socket.IO on the shared port provides `request.socket`, relative request URLs and the `initial_headers` and `headers` hooks.
+
 ## 1.5.0
 
 - Add `BunValidationPipe` in `nestjs-bun/validation`. It takes the options of `ValidationPipe`, reads the rules of each DTO class once and leaves error replies unchanged.

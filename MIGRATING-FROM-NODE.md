@@ -343,6 +343,9 @@ The Nest error body for 404 and for thrown exceptions is the same on all three p
 | JSON primitive, such as `"text"` | 400 | Accepted | Accepted |
 | Empty body with a JSON content type | `{}` | 400 | `undefined` |
 | Other types, such as `application/octet-stream` | `undefined` | 415 | `undefined` |
+| More than 1000 URL-encoded fields | 413 | Accepted | 413 |
+| gzip, deflate or Brotli body | Decoded | 400 | Decoded, and the limit applies to the decoded size |
+| JSON with a charset such as `iso-8859-1` | 415 | Decoded as UTF-8 | Decoded as declared, or 415 for an unknown charset |
 | `rawBody: true` keeps | JSON, URL-encoded | JSON, URL-encoded | JSON, URL-encoded, text |
 
 The default limit is 1 MiB for each parser type. The 413 body is `{"message":"Payload Too Large","statusCode":413}`. Malformed JSON gives 400 with the message `Invalid request body`. Both texts differ from Express and Fastify.
@@ -501,6 +504,9 @@ Thirty-three upload requests gave the same status and message on Express and nes
 | Field names with brackets, such as `user[name]` | Nested: `{ user: { name } }` | Literal key `'user[name]'` |
 | Non-ASCII file name | Decoded as Latin-1, so `žluť.txt` arrives garbled | Decoded as UTF-8 |
 | Field name longer than 100 bytes | Accepted | 400 `Field name too long` |
+| `limits.headerPairs` | Ignored | Enforced |
+| File name that is `.` or `..`, or ends with `/` | File is skipped | File is kept with `originalname` `.`, `..` or empty |
+| Field name that is empty or contains `__proto__` | 400 | Kept as a literal key of an object without a prototype |
 | Custom `filename` that already exists | File is overwritten | 409 `Upload target already exists` |
 | Mode of files written to disk | From the process umask, `0664` in the test | `0600` |
 
@@ -531,6 +537,12 @@ Express and Fastify strip the mount path. nestjs-bun does not.
 | `consumer.apply(fn).forRoutes('api')`: `req.url` | `/users/1` | `/api/users/1` |
 | `req.originalUrl` | `/api/users/1` | `/api/users/1` |
 
+Middleware also cannot change the route or query by assigning to them:
+
+- An assignment to `req.url` changes neither the matched route nor `@Query()`.
+- Changes to the object in `req.query` reach `@Query()`. Express 5 parses the query again on each read.
+- Outside the global prefix, `OPTIONS` for a route without an OPTIONS handler gets 404. Express answers with an `Allow` header.
+
 Code that reads `req.originalUrl` is unaffected. Two things break:
 
 - An Express `Router` mounted with `app.use('/admin', router)` answers 404. Write full paths in the router and mount it with `app.use(router)`.
@@ -542,11 +554,14 @@ Code that reads `req.originalUrl` is unaffected. Two things break:
 
 Replace `WsAdapter` with `BunWsAdapter`. The stock `WsAdapter` stops startup on the Bun listener.
 
-The wire format is unchanged. Clients send `{"event":"…","data":…}`. Event-shaped results, plain results, observables and unknown events behave as with `WsAdapter`. Three things differ:
+The wire format is unchanged. Clients send `{"event":"…","data":…}`. Event-shaped results, plain results, observables and unknown events behave as with `WsAdapter`. These things differ:
 
 - A message with a string or number `id` and a plain result is answered with `{"id":…,"data":…}`. `WsAdapter` sends the bare result. See [Acknowledgments](README.md#acknowledgments).
 - On Nest 11, `WsAdapter` sends nothing when a handler throws. `BunWsAdapter` sends an `exception` frame on both majors, as `WsAdapter` does on Nest 12.
 - An upgrade request to a path without a gateway gets 404. `WsAdapter` resets the connection.
+- A gateway at `/events` also accepts `/events/`.
+- The second argument of `handleDisconnect` is the close reason as text. `WsAdapter` passes the close code. `client.on('disconnect', (reason, code) => …)` receives both.
+- `client.on('message')` receives parsed messages that have an `event`. It does not see other text or binary frames.
 
 Gateway code changes where it touches the socket.
 

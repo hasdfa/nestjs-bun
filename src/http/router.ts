@@ -7,6 +7,7 @@ import { deliver, delivered, prepareStreamError } from './raw-response.js';
 import type { BunResponseWrapper } from './response.js';
 
 type Params = BunRequestWrapper['params'];
+type MountPath = string | RegExp | (string | RegExp)[];
 export type Next = (error?: unknown) => void;
 export type Handler = (req: BunRequestWrapper, res: BunResponseWrapper, next: Next) => unknown;
 type ErrorHandler = (error: unknown, req: BunRequestWrapper, res: BunResponseWrapper, next: Next) => unknown;
@@ -56,6 +57,15 @@ export function isMounted(path: string, mount: string) {
   return mount === '/' || path === mount || path.startsWith(mount + '/');
 }
 
+/** As in Express, the match must start the path and end at a slash. */
+function regExpMount(expression: RegExp): Layer['matches'] {
+  return candidate => {
+    expression.lastIndex = 0;
+    const mount = expression.exec(candidate)?.[0];
+    return mount !== undefined && candidate.startsWith(mount) && (!mount || [undefined, '/'].includes(candidate[mount.length])) && noParams;
+  };
+}
+
 function firstSegment(path: string) {
   const end = path.indexOf('/', 1);
   return end === -1 ? path : path.slice(0, end);
@@ -93,24 +103,48 @@ export class Router {
     }
   }
 
-  use(path: string | Handler, ...handlers: Handler[]) {
-    if (typeof path === 'function') handlers.unshift(path);
-    for (const fn of handlers) this.add('middleware', undefined, typeof path === 'string' ? path : '/', false, fn);
+  use(path: MountPath | Handler | Handler[], ...handlers: (Handler | Handler[])[]) {
+    const mounted = !([path].flat() as unknown[]).some(item => typeof item === 'function');
+    const paths = mounted ? [path].flat() as (string | RegExp)[] : ['/'];
+    const layers = paths.map(item => item instanceof RegExp ? regExpMount(item) : this.mount(item));
+    for (const fn of (mounted ? handlers : [path as Handler, ...handlers]).flat()) {
+      const matches: Layer['matches'] = layers.length === 1 ? layers[0] : (candidate, url) => {
+        for (const layer of layers) {
+          const params = layer ? layer(candidate, url) : noParams;
+          if (params !== false) return params;
+        }
+        return false;
+      };
+      this.addMiddleware({ kind: 'middleware', fn, matches, order: this.order++ });
+    }
   }
 
-  useParser(parser: BodyParser) {
-    this.middleware.push({ kind: 'parser', parser, order: this.order++ });
+  private addMiddleware(layer: Layer) {
+    this.middleware.push(layer);
     this.candidateCache.clear();
     this.nativeGets.clear();
   }
 
+  private mount(path: string): Layer['matches'] {
+    const pattern = stripTrailingSlash(normalizePath(path.startsWith('/') ? path : '/' + path));
+    const tokens = parse(pattern).tokens;
+    if (tokens.length !== 1 || tokens[0].type !== 'text') return this.matcher(pattern, false);
+    const literal = tokens[0].value;
+    return literal === '/' ? undefined : candidate => isMounted(candidate, literal) && noParams;
+  }
+
+  useParser(parser: BodyParser) {
+    this.addMiddleware({ kind: 'parser', parser, order: this.order++ });
+  }
+
   matcher(path: string, exact: boolean, limitParams = false) {
     const matcher = match<Params>(path, { end: exact, trailing: false, sensitive: true });
-    const optionalWildcard = path.includes('/{*');
+    const optionalSlash = path.includes('/{*') || path.endsWith('/}');
     return (candidate: string, url: string) => {
       let result = matcher(candidate);
       // Nest converts /a/* to /a/{*path}, where the slash before an empty wildcard is required.
-      if (!result && optionalWildcard && url[candidate.length] === '/') result = matcher(candidate + '/');
+      // The same slash can end an optional group, as in /a{/:id/}.
+      if (!result && optionalSlash && url[candidate.length] === '/') result = matcher(candidate + '/');
       if (!result) return false;
       if (limitParams) {
         // Nest platform-node limits named route parameters, while wildcards are unrestricted.
@@ -274,7 +308,8 @@ class Dispatch {
     const { res, candidates } = this;
     // Middleware may write the head and leave the body to a later handler.
     if (res[delivered]) return;
-    if (error != null) return this.fail(error);
+    // Express handlers call next('route') to try the next route.
+    if (error != null && error !== 'route') return this.fail(error);
     while (this.index < candidates.length) {
       const layer = candidates[this.index++];
       if (layer.kind === 'parser') {

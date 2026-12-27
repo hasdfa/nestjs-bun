@@ -174,6 +174,9 @@ export class BunAdapter extends AbstractHttpAdapter<BunHttpServer, BunRequestWra
     if (body instanceof Response) return res.webResponse(body, statusCode);
     if (statusCode !== undefined) res.status(statusCode);
     if (body instanceof StreamableFile) return res.file(body);
+    // A handler's @Header('content-type') does not describe the error that replaced its reply.
+    if (body !== null && typeof body === 'object' && 'statusCode' in body && Number(body.statusCode) >= 400
+      && !/^application\/json/i.test(res.getHeader('content-type') ?? 'application/json')) res.removeHeader('content-type');
     return res.send(body);
   }
 
@@ -217,8 +220,11 @@ export class BunAdapter extends AbstractHttpAdapter<BunHttpServer, BunRequestWra
     const method = RequestMethod[requestMethod];
     return (path: string, handler: Function) => {
       const markedExact = path.endsWith('$');
-      this.router.add('middleware', method === 'ALL' ? undefined : method,
-        markedExact ? path.slice(0, -1) : path, method !== undefined || markedExact, handler as Handler);
+      const exact = method !== undefined || markedExact;
+      let pattern = markedExact ? path.slice(0, -1) : path;
+      // Nest passes the root route of a controller as "/items/" but serves it as "/items".
+      if (exact && this.router.strictTrailingSlash && /[^/]\/$/.test(pattern)) pattern = pattern.slice(0, -1) + '{/}';
+      this.router.add('middleware', method === 'ALL' ? undefined : method, pattern, exact, handler as Handler);
     };
   }
 

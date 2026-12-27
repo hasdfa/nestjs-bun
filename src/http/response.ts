@@ -12,6 +12,11 @@ type Listener = Parameters<EventEmitter['on']>[1];
 type NodeState = { headWritten?: boolean; observed?: boolean; closed?: boolean; raw?: HookedRawResponse };
 const jsonContentType = 'application/json;charset=utf-8';
 
+/** Encodes what a URL cannot contain and keeps existing escapes, as Express does. */
+function encodeLocation(url: string) {
+  return String(url).toWellFormed().replace(/(?:[^\x21\x23-\x3B\x3D\x3F-\x5F\x61-\x7A\x7C\x7E]|%(?![0-9A-Fa-f]{2}))+/g, encodeURI);
+}
+
 // Bun.serve answers file ranges itself, but only for a file it receives as the whole body.
 function selectRange(res: BunResponseWrapper, file: Blob, headers: Headers) {
   const match = /^bytes=(\d*)-(\d*)$/.exec(headers.get('range') ?? '');
@@ -388,7 +393,8 @@ export class BunResponseWrapper {
     if (disposition !== undefined && !this.getHeader('content-disposition')) this.setHeader('content-disposition', disposition);
     if (length !== undefined && !this.getHeader('content-length')) this.setHeader('content-length', length);
     const signal = this.signal;
-    if (!this.canSendBody || signal?.aborted) {
+    // A HEAD request still reads the first chunk, because the file may turn out to be missing.
+    if ((!this.canSendBody && this.method !== 'HEAD') || signal?.aborted) {
       stream.destroy();
       return this.end();
     }
@@ -398,6 +404,8 @@ export class BunResponseWrapper {
       file.errorHandler(error, this);
       if (!this.headersSent) this.status(500).end();
     };
+    // The stream source below has its own `this`.
+    const fail = (error: Error) => file.errorHandler(error, this);
     if (stream.errored) return beforeHeaders(stream.errored);
     const reader: ReadableStreamDefaultReader<Uint8Array> = Readable.toWeb(stream).getReader();
     const abort = () => {
@@ -410,12 +418,18 @@ export class BunResponseWrapper {
     let first: Awaited<ReturnType<typeof reader.read>>;
     try {
       first = await reader.read();
+      const chunk: unknown = first.value;
+      if (!first.done && typeof chunk !== 'string' && !ArrayBuffer.isView(chunk) && !(chunk instanceof ArrayBuffer)) {
+        throw new TypeError('A file stream must yield strings or bytes');
+      }
     } catch (error) {
+      if (!stream.destroyed) stream.destroy();
       cleanup();
       return beforeHeaders(error instanceof Error ? error : new Error(String(error)));
     }
-    if (first.done) {
+    if (first.done || !this.canSendBody) {
       cleanup();
+      if (!first.done) abort();
       return this.end();
     }
 
@@ -431,7 +445,9 @@ export class BunResponseWrapper {
         } catch (error) {
           cleanup();
           controller.error(error);
-          file.errorLogger(error instanceof Error ? error : new Error(String(error)));
+          const cause = error instanceof Error ? error : new Error(String(error));
+          file.errorLogger(cause);
+          fail(cause);
         }
       },
       cancel() {
@@ -445,7 +461,7 @@ export class BunResponseWrapper {
   redirect(code: number, url: string): this;
   redirect(code: number | string, url?: string) {
     if (typeof code === 'string') return this.redirect(302, code);
-    return this.status(code).setHeader('location', url!).end();
+    return this.status(code).setHeader('location', encodeLocation(url!)).end();
   }
 }
 

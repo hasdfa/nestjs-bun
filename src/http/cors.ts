@@ -10,10 +10,8 @@ function header(list: string | string[] | undefined) {
 }
 
 function vary(res: BunResponseWrapper, name: string) {
-  const current = res.getHeader('vary');
-  if (current !== '*' && !current?.toLowerCase().split(/\s*,\s*/).includes(name.toLowerCase())) {
-    res.appendHeader('vary', name);
-  }
+  const current = res.getHeader('vary')?.toLowerCase().split(/\s*,\s*/);
+  if (!current?.includes('*') && !current?.includes(name.toLowerCase())) res.appendHeader('vary', name);
 }
 
 function matches(allowed: Origin, origin: string) {
@@ -42,11 +40,12 @@ export function cors(config: CorsOptions | CorsOptionsDelegate<BunRequestWrapper
   const allowedHeaders = header(config.allowedHeaders);
   const exposedHeaders = header(config.exposedHeaders);
   const maxAge = config.maxAge?.toString();
-  const originPolicy = config.origin ?? '*';
+  // An explicit undefined is often a missing setting, so it must not allow every origin.
+  const originPolicy = 'origin' in config ? config.origin : '*';
   return (req, res, next) => {
     const origin = req.headers.origin;
     const write = (allowed: Origin | undefined) => {
-      if (allowed === false || allowed === undefined) return next();
+      if (!allowed) return next();
       if (allowed !== '*') vary(res, 'Origin');
       if (allowed === '*') res.setHeader('access-control-allow-origin', '*');
       else if (typeof allowed === 'string') res.setHeader('access-control-allow-origin', allowed);

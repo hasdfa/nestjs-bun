@@ -1,3 +1,4 @@
+import { percentBytes } from '../internal/percent-bytes.js';
 import type { MultipartFileInfo } from './storage.js';
 
 export interface MultipartLimits {
@@ -67,6 +68,11 @@ function decodeFormName(value: string) {
   return value.replace(/%0A|%0D|%22/gi, escape => String.fromCharCode(parseInt(escape.slice(1), 16)));
 }
 
+function decodeText(bytes: Buffer, charset: string) {
+  try { return new TextDecoder(charset).decode(bytes); }
+  catch { /* unknown charset */ }
+}
+
 function partHeaders(bytes: Buffer, limit: number) {
   const headers = new Map<string, string>();
   const lines = bytes.toString('utf8').split('\r\n');
@@ -82,14 +88,16 @@ function partHeaders(bytes: Buffer, limit: number) {
   const values = parameters(disposition);
   const name = values.get('name');
   if (name === undefined) throw malformed();
-  const extended = values.get('filename*')?.match(/^utf-8'[^']*'(.*)$/i);
-  let filename = values.get('filename');
-  if (extended) {
-    try { filename = decodeURIComponent(extended[1]); }
+  const extended = values.get('filename*')?.match(/^([\w-]+)'[^']*'(.*)$/);
+  // Browsers escape a quote this way.
+  let filename = values.get('filename')?.replaceAll('%22', '"');
+  if (extended && /^utf-8$/i.test(extended[1])) {
+    try { filename = decodeURIComponent(extended[2]); }
     catch { throw malformed(); }
-  }
+  } else if (extended) filename = decodeText(percentBytes(extended[2]), extended[1]) ?? filename;
   const mimetype = headers.get('content-type')?.split(';', 1)[0].trim().toLowerCase();
-  return { name: decodeFormName(name), filename, mimetype: mimetype || 'application/octet-stream' };
+  const charset = /;\s*charset\s*=\s*"?([^\s;"]+)/i.exec(headers.get('content-type') ?? '')?.[1];
+  return { name: decodeFormName(name), filename, mimetype: mimetype || 'text/plain', charset };
 }
 
 function malformed() {
@@ -109,6 +117,7 @@ export function parseMultipart(
   let active: PartSink | void;
   let field: Buffer[] | undefined;
   let name = '';
+  let charset: string | undefined;
   let size = 0;
   let files = 0;
   let fields = 0;
@@ -122,9 +131,9 @@ export function parseMultipart(
     if (field) {
       if (size > caps.fieldSize) throw new MultipartError('Field value too long', 'LIMIT_FIELD_VALUE', name);
       if (bytes.length) field.push(Buffer.from(bytes));
-    } else {
+    } else if (active) {
       if (size > caps.fileSize) throw new MultipartError('File too large', 'LIMIT_FILE_SIZE', name);
-      if (bytes.length) return active?.write(bytes);
+      if (bytes.length) return active.write(bytes);
     }
   }
 
@@ -185,7 +194,8 @@ export function parseMultipart(
               signal?.throwIfAborted();
               active = undefined;
             } else if (field) {
-              handlers.field(name, Buffer.concat(field, size).toString('utf8'));
+              const bytes = Buffer.concat(field, size);
+              handlers.field(name, (charset && decodeText(bytes, charset)) ?? bytes.toString('utf8'));
               field = undefined;
             }
             buffer = closing ? empty : buffer.subarray(at + 2);
@@ -202,6 +212,7 @@ export function parseMultipart(
             if (++parts > caps.parts) throw new MultipartError('Too many parts', 'LIMIT_PART_COUNT');
             const part = partHeaders(buffer.subarray(0, index), caps.headerPairs);
             name = part.name;
+            charset = part.charset;
             if (Buffer.byteLength(name) > caps.fieldNameSize) {
               throw new MultipartError('Field name too long', 'LIMIT_FIELD_KEY');
             }

@@ -1,5 +1,5 @@
 import {
-  BadRequestException, Inject, Module, Optional, PayloadTooLargeException, mixin,
+  BadRequestException, Inject, Module, Optional, PayloadTooLargeException, UnsupportedMediaTypeException, mixin,
 } from '@nestjs/common';
 import type { CallHandler, DynamicModule, ExecutionContext, NestInterceptor, Type } from '@nestjs/common';
 import { tap } from 'rxjs';
@@ -109,7 +109,8 @@ function createUploadInterceptor(spec: UploadSpec, local: MultipartOptions): Typ
       const http = context.switchToHttp();
       const req = http.getRequest<UploadRequest>();
       const contentType = req.native.headers.get('content-type');
-      if (!contentType || !/^multipart\/form-data[ \t]*(?:;|$)/i.test(contentType)) return next.handle();
+      if (!contentType || !/^multipart\//i.test(contentType)) return next.handle();
+      if (!/^multipart\/form-data[ \t]*(?:;|$)/i.test(contentType)) throw new UnsupportedMediaTypeException('Unsupported content type');
 
       const res = http.getResponse<BunResponseWrapper>();
       const { signal, body } = req.native;
@@ -148,6 +149,8 @@ function createUploadInterceptor(spec: UploadSpec, local: MultipartOptions): Typ
         const configured = this.options.limits;
         const limits = typeof configured === 'function' ? configured(req) : configured;
         if (typeof configured === 'function') validateLimits(limits);
+        // File callbacks can read the fields sent before the file.
+        req.body = fields;
         parser = parseMultipart(reader, contentType, limits, {
           field(name, value) {
             const previous = fields[name];
@@ -161,9 +164,9 @@ function createUploadInterceptor(spec: UploadSpec, local: MultipartOptions): Typ
             if (fieldLimits && count >= (fieldLimits.get(name) ?? 0)) {
               throw new MultipartError('Unexpected file field', 'LIMIT_UNEXPECTED_FILE', name);
             }
-            counts.set(name, count + 1);
             const filter = this.options.fileFilter;
             if (filter && !await callFileCallback(filter, req, info)) return;
+            counts.set(name, count + 1);
             controller.signal.throwIfAborted();
             const sink = await this.storage.open(req, info, controller.signal);
             return {
@@ -193,7 +196,6 @@ function createUploadInterceptor(spec: UploadSpec, local: MultipartOptions): Typ
         reader.releaseLock();
       }
 
-      req.body = fields;
       if (spec.shape === 'single') req.file = files[0];
       if (spec.shape === 'array') req.files = files.slice();
       if (spec.shape === 'grouped') {

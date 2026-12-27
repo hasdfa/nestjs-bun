@@ -579,3 +579,26 @@ test('bootstraps the README example', async () => {
   expect(file).toMatchObject({ size: 5, name: 'hello.bin', title: 'Sample' });
   expect(await fs.readFile(file.path, 'utf8')).toBe('bytes');
 });
+
+test('file callbacks see earlier fields, and declined files use no limits', async () => {
+  const text = (name: string, value: string) => `--b\r\nContent-Disposition: form-data; name="${name}"\r\n\r\n${value}\r\n`;
+  const file = (name: string, value: string) =>
+    `--b\r\nContent-Disposition: form-data; name="file"; filename="${name}"\r\n\r\n${value}\r\n`;
+  const send = await listen(await appFor(FileInterceptor('file', {
+    storage: diskStorage({ destination: dest, filename: (req, _file, cb) => cb(null, `${(req.body as { title: string }).title}.txt`) }),
+    fileFilter: (req, info, cb) => cb(null, (req.body as { title: string }).title === 'cats' && info.originalname !== 'skip.txt'),
+    limits: { fileSize: 2 },
+  })));
+  expect((await send('/', { method: 'POST', headers, body: text('title', 'cats') + file('a.txt', 'too long') + '--b--\r\n' })).status).toBe(413);
+  const response = await send('/', { method: 'POST', headers, body: text('title', 'cats') + file('skip.txt', 'too long') + file('a%22b.txt', 'ok') + '--b--\r\n' });
+  expect(await response.json()).toMatchObject({ body: { title: 'cats' }, file: { filename: 'cats.txt', originalname: 'a"b.txt', mimetype: 'text/plain' } });
+  expect(await fs.readdir(dest)).toEqual(['cats.txt']);
+});
+
+test('charsets of fields and file names, and other multipart types', async () => {
+  const send = await listen(await appFor(FileInterceptor('file')));
+  const body = Buffer.from('--b\r\nContent-Disposition: form-data; name="title"\r\nContent-Type: text/plain; charset=ISO-8859-1\r\n\r\ncaf\xe9\r\n'
+    + "--b\r\nContent-Disposition: form-data; name=\"file\"; filename=\"x\"; filename*=ISO-8859-1''caf%E9.txt\r\n\r\na\r\n--b--\r\n", 'latin1');
+  expect(await (await send('/', { method: 'POST', headers, body })).json()).toMatchObject({ body: { title: 'café' }, file: { originalname: 'café.txt' } });
+  expect((await send('/', { method: 'POST', headers: { 'content-type': 'multipart/mixed; boundary=b' }, body })).status).toBe(415);
+});

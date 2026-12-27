@@ -42,7 +42,7 @@ async function everySplit(body: Buffer, check: (chunks: Uint8Array[]) => Promise
 }
 
 function file(name: string, fieldname = 'f'): Partial<UploadedMultipartFile> {
-  return { fieldname, originalname: name, encoding: '7bit', mimetype: 'application/octet-stream' };
+  return { fieldname, originalname: name, encoding: '7bit', mimetype: 'text/plain' };
 }
 
 describe('multipart parser', () => {

@@ -13,7 +13,8 @@ Native Bun HTTP and WebSocket adapters for NestJS 11 and 12, plus modules for Bu
 
 ## New in 1.5
 
-- [`BunValidationPipe`](#validation) replaces `ValidationPipe` with the same DTO classes, options and error replies, and served 1.57× as many requests per second in the [benchmark](#http-adapters).
+- 1.5.1 fixes security-relevant differences from Nest in `BunValidationPipe`, `enableCors({ origin: undefined })` and `strictTrailingSlash`, and many smaller ones. Upgrade from any earlier version and read the [changelog](CHANGELOG.md#151).
+- [`BunValidationPipe`](#validation) replaces `ValidationPipe` with the same DTO classes, options and error replies, and served about 1.5× as many requests per second in the [benchmark](#http-adapters).
 - [Validation with Zod](#schemas-instead-of-classes) on Nest 11 and 12.
 
 ## New in 1.4
@@ -688,6 +689,14 @@ One application with JWT authentication, validation, Postgres and Redis, compare
 Postgres limited the list workload, so throughput rose little there while CPU use fell. Peak memory was 0.42–0.56× of Fastify's. In the mixed workload p99 latency varied too much between rounds to rank the platforms. The server had one CPU core and the databases ran on the same machine, so expect smaller gains over a real network.
 
 ### HTTP adapters
+
+[Version 1.5.1 HTTP comparison run and raw data](https://github.com/hasdfa/nestjs-bun/actions/runs/52188996072)
+
+With `BunValidationPipe`, the ValidationPipe workload served 1.49× as many requests per second as with Nest's `ValidationPipe` (range 1.38–1.52×). That is 1.47× `@tsgonest/platform-bun@0.20.0` and 2.21× Fastify on Node 24, which both used Nest's pipe. The DTO has two fields.
+
+With the same pipe everywhere, the 1.5.1 code had a higher paired median throughput than `@tsgonest/platform-bun@0.20.0` on five of six HTTP workloads (1.03–1.09×) and was level on ValidationPipe (0.99×). It won 24 of 30 paired rounds. Against Fastify it served 1.50–2.27× as many requests per second. Fastify had lower median p99 latency on JSON and plain text. Compared with 1.5.0, paired medians ranged from 0.96× to 1.03×, within the variation between rounds. Each workload used a separate GitHub-hosted VM with Nest 12.6.3, Bun 1.5.0 and 128 HTTP/1.1 connections.
+
+### Version 1.5.0
 
 [Version 1.5.0 HTTP comparison run and raw data](https://github.com/hasdfa/nestjs-bun/actions/runs/51809649132)
 

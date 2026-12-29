@@ -124,3 +124,49 @@ test('a failed write rejects every pending pattern acknowledgment', async () => 
     subscriber.close();
   }
 });
+
+function fakeRedis(respond: (request: string, connection: number) => string) {
+  const sockets = new Set<Bun.Socket<undefined>>();
+  let connections = 0;
+  const server = Bun.listen<undefined>({
+    hostname: '127.0.0.1',
+    port: 0,
+    socket: {
+      open(socket) { sockets.add(socket); connections++; },
+      data(socket, chunk) { socket.write(respond(chunk.toString(), connections)); },
+      close(socket) { sockets.delete(socket); },
+      error() {},
+    },
+  });
+  return {
+    url: 'redis://:topsecret@127.0.0.1:' + server.port,
+    drop() { for (const socket of sockets) socket.end(); },
+    connections: () => connections,
+    [Symbol.dispose]: () => { server.stop(true); },
+  };
+}
+
+for (const [reply, recovers] of [
+  ['-ERR max number of clients reached\r\n', true],
+  ['-WRONGPASS invalid username-password pair\r\n', false],
+] as const) {
+  test((recovers ? 'retries a temporary' : 'stops after a permanent') + ' refusal while reconnecting', async () => {
+    using redis = fakeRedis((request, connection) => {
+      if (request.includes('PSUBSCRIBE')) return ack('psubscribe', 'a.*').toString();
+      return connection === 2 ? reply : '%0\r\n';
+    });
+    const subscriber = new PatternSubscriber(redis.url);
+    try {
+      await subscriber.subscribe('a.*', () => {});
+      const lost = Promise.withResolvers<void>();
+      subscriber.onclose = () => lost.resolve();
+      redis.drop();
+      await lost.promise;
+      const outcome = await subscriber.connect().then(() => 'restored', (error: Error) => error.message);
+      expect(outcome).toBe(recovers ? 'restored' : 'WRONGPASS invalid username-password pair');
+      expect(redis.connections()).toBe(recovers ? 3 : 2);
+    } finally {
+      subscriber.close();
+    }
+  });
+}

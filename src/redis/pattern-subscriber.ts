@@ -27,6 +27,9 @@ const encoder = new TextEncoder();
 const disconnected = () => new Error('Redis pattern subscriber disconnected');
 const closed = () => new Error('Redis pattern subscriber closed');
 
+// Refusals that a retry cannot fix, unlike a full or restarting server.
+const permanentRefusal = /^(?:WRONGPASS|NOAUTH|NOPERM|NOPROTO|ERR unknown command)/;
+
 class HandshakeError extends Error {}
 
 export class PatternSubscriber {
@@ -219,7 +222,7 @@ export class PatternSubscriber {
     if (pending && frame.type === '-') {
       session.pending.shift();
       const error = String(frame.value);
-      pending.reject(pending.command === 'HELLO' ? new HandshakeError(error) : new Error(error));
+      pending.reject(pending.command === 'HELLO' && permanentRefusal.test(error) ? new HandshakeError(error) : new Error(error));
       return;
     }
     if (pending?.command === 'HELLO' && frame.type === '%') {

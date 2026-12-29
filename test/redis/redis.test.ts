@@ -131,6 +131,27 @@ test('pattern listeners receive the concrete channel and share one subscription'
   }
 });
 
+test('a pattern that is not well-formed Unicode leaves the shared socket connected', async () => {
+  const url = redisUrl();
+  const client = new Bun.RedisClient(url);
+  const pubSub = new RedisPubSub(client, { url });
+  const received: string[] = [];
+  try {
+    await pubSub.psubscribe('healthy.*', message => { received.push(message); });
+    const delivered = Promise.withResolvers<string>();
+    const unsubscribe = await pubSub.psubscribe('odd\ud800*', message => delivered.resolve(message));
+    await pubSub.publish('healthy.a', 'still here');
+    await pubSub.publish('odd\ud800.a', 'odd');
+    expect(await delivered.promise).toBe('odd');
+    expect(received).toEqual(['still here']);
+    await unsubscribe();
+    expect(await client.send('PUBSUB', ['NUMPAT'])).toBe(1);
+  } finally {
+    await pubSub.close();
+    client.close();
+  }
+});
+
 test('pattern subscriptions resubscribe after a reconnect', async () => {
   const url = redisUrl();
   const client = new Bun.RedisClient(url);

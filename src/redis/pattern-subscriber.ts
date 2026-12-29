@@ -66,6 +66,8 @@ export class PatternSubscriber {
   }
 
   async subscribe(pattern: string, listener: PatternListener) {
+    // Redis returns the pattern as it was encoded, with lone surrogates replaced.
+    pattern = pattern.toWellFormed();
     await this.connect();
     const session = this.session;
     if (!session?.established) throw this.closed ? closed() : disconnected();
@@ -84,6 +86,7 @@ export class PatternSubscriber {
   }
 
   async unsubscribe(pattern: string, listener: PatternListener) {
+    pattern = pattern.toWellFormed();
     const subscription = this.subscriptions.get(pattern);
     if (!subscription?.listeners.delete(listener) || subscription.listeners.size) return;
     this.subscriptions.delete(pattern);

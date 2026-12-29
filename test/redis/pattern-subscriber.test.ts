@@ -170,3 +170,19 @@ for (const [reply, recovers] of [
     }
   });
 }
+
+test('connection errors never carry the password', async () => {
+  // Redis before 6 repeats the arguments of an unknown command.
+  using redis = fakeRedis(() =>
+    '-ERR unknown command `HELLO`, with args beginning with: `3`, `AUTH`, `default`, `topsecret`, \r\n');
+  const subscriber = new PatternSubscriber(redis.url, { maxRetries: 0 });
+  const rejected: unknown = await subscriber.connect().catch((error: unknown) => error);
+  subscriber.close();
+  expect((rejected as Error).message).toBe('ERR unknown command `HELLO`');
+
+  // The native client accepts this URL without a scheme.
+  let thrown: unknown;
+  try { new PatternSubscriber(':topsecret@localhost:6379'); } catch (error) { thrown = error; }
+  expect((thrown as Error).message).toBe('Invalid Redis pattern subscriber URL');
+  expect(thrown).not.toHaveProperty('input');
+});

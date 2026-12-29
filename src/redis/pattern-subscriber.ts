@@ -45,7 +45,9 @@ export class PatternSubscriber {
   private closed = false;
 
   constructor(url?: string, private readonly options: RedisOptions = {}) {
-    const endpoint = new URL(url ?? Bun.env.REDIS_URL ?? Bun.env.VALKEY_URL ?? 'valkey://localhost:6379');
+    // The error of new URL() carries the whole URL, including the password.
+    const endpoint = URL.parse(url ?? Bun.env.REDIS_URL ?? Bun.env.VALKEY_URL ?? 'valkey://localhost:6379');
+    if (!endpoint) throw new Error('Invalid Redis pattern subscriber URL');
     if (redisTcpSchemes.has(endpoint.protocol)) {
       this.endpoint = { hostname: endpoint.hostname.replace(/^\[|\]$/g, ''), port: Number(endpoint.port || 6379) };
     } else if (endpoint.protocol === 'redis+unix:' || endpoint.protocol === 'redis+tls+unix:') {
@@ -224,7 +226,8 @@ export class PatternSubscriber {
     const pending = session.pending[0];
     if (pending && frame.type === '-') {
       session.pending.shift();
-      const error = String(frame.value);
+      // Redis before 6 repeats the arguments of an unknown command, here the password.
+      const error = String(frame.value).split(', with args beginning with')[0];
       pending.reject(pending.command === 'HELLO' && permanentRefusal.test(error) ? new HandshakeError(error) : new Error(error));
       return;
     }

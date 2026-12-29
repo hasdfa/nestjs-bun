@@ -16,7 +16,7 @@ import { inject } from '../../../src/testing/inject.js';
 import type { Handler } from '../../../src/http/router.js';
 
 import { httpApps, listen } from '../../helpers.js';
-import { nestMajor } from '../../nest.js';
+import { nestAtLeast, nestMajor } from '../../nest.js';
 
 const { apps, create } = httpApps();
 
@@ -114,14 +114,14 @@ test('real HTTP smoke, method collisions, verbs, params, query and trailing slas
   expect(await (await call('/users/other', { method: 'PUT' })).text()).toBe('other');
 });
 
-test('one middleware exclusion covers both slash forms, including the competing reports wildcard', async () => {
+test('a middleware exclusion covers both slash forms, unless a wildcard route also answers the slash form', async () => {
   const call = await listen(await create(TestModule));
-  for (const [path, text] of [
-    ['/health', undefined], ['/health/', undefined], ['/reports', 'reports'], ['/reports/', 'reports'],
+  for (const [path, text, visited] of [
+    ['/health', undefined, null], ['/health/', undefined, null], ['/reports', 'reports', null], ['/reports/', 'reports', nestAtLeast('11.2.10') ? 'visited' : null],
   ] as const) {
     const response = await call(path);
     expect(response.status).toBe(200);
-    expect(response.headers.has('x-middleware')).toBe(false);
+    expect(response.headers.get('x-middleware')).toBe(visited);
     if (text) expect(await response.text()).toBe(text);
   }
   const report = await call('/reports/2025');

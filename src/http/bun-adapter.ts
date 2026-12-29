@@ -187,7 +187,8 @@ export class BunAdapter extends AbstractHttpAdapter<BunHttpServer, BunRequestWra
     return {
       caseSensitive: true,
       ignoreTrailingSlash: !this.router.strictTrailingSlash,
-      removesTrailingSlash: !this.router.strictTrailingSlash,
+      // "/files/" can reach "files/{*path}", so excluding "files" must not cover it.
+      removesTrailingSlash: false,
       maxParamLength: this.router.maxParamLength,
     };
   }

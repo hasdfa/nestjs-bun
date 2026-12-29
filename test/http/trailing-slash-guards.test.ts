@@ -4,6 +4,7 @@ import type { MiddlewareConsumer, NestModule } from '@nestjs/common';
 import { BunAdapter } from '../../src/http/index.js';
 import type { Handler } from '../../src/http/router.js';
 import { httpApps, listen } from '../helpers.js';
+import { nestAtLeast } from '../nest.js';
 
 const { create } = httpApps();
 const deny: Handler = (_req, res) => { res.status(401).end(); };
@@ -45,4 +46,15 @@ test('regular expression mounts see the trailing slash', async () => {
       expect([path, (await call(path)).status]).toEqual([path, status]);
     }
   }
+});
+
+// Earlier versions of Nest skip the middleware here on Express too.
+test.skipIf(!nestAtLeast('11.2.10'))('an exclusion does not cover a wildcard route that answers the slash form', async () => {
+  @Controller() class Wildcard { @Get('files/{*path}') nested() { return 'nested'; } }
+  @Module({ controllers: [Wildcard] })
+  class App implements NestModule {
+    configure(consumer: MiddlewareConsumer) { consumer.apply(deny).exclude('files').forRoutes('{*path}'); }
+  }
+  const call = await listen(await create(App));
+  expect([(await call('/files/')).status, (await call('/files/a')).status]).toEqual([401, 401]);
 });

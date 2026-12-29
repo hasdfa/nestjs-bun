@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import { Controller, Get, Module, RequestMethod } from '@nestjs/common';
 import type { MiddlewareConsumer, NestModule } from '@nestjs/common';
+import { BunAdapter } from '../../src/http/index.js';
 import type { Handler } from '../../src/http/router.js';
 import { httpApps, listen } from '../helpers.js';
 
@@ -33,4 +34,15 @@ test('middleware patterns that need the trailing slash match it', async () => {
     expect([path, (await bound(path)).status, (await mounted(path)).status]).toEqual([path, 401, 401]);
   }
   expect((await bound('/files')).status).toBe(200);
+});
+
+test('regular expression mounts see the trailing slash', async () => {
+  for (const strictTrailingSlash of [false, true]) {
+    const app = await create(PlainModule, new BunAdapter({ strictTrailingSlash }));
+    app.use(/^\/files\/.*/, deny);
+    const call = await listen(app);
+    for (const [path, status] of [['/files', 200], ['/files/', 401], ['/files/a', 401]] as const) {
+      expect([path, (await call(path)).status]).toEqual([path, status]);
+    }
+  }
 });

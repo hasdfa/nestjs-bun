@@ -59,11 +59,12 @@ export function isMounted(path: string, mount: string) {
 
 /** As in Express, the match must start the path and end at a slash. */
 function regExpMount(expression: RegExp): Layer['matches'] {
-  return candidate => {
+  const matches = (path: string) => {
     expression.lastIndex = 0;
-    const mount = expression.exec(candidate)?.[0];
-    return mount !== undefined && candidate.startsWith(mount) && (!mount || [undefined, '/'].includes(candidate[mount.length])) && noParams;
+    const mount = expression.exec(path)?.[0];
+    return mount !== undefined && path.startsWith(mount) && (!mount || [undefined, '/'].includes(path[mount.length]));
   };
+  return (candidate, url) => (matches(candidate) || (url[candidate.length] === '/' && matches(candidate + '/'))) && noParams;
 }
 
 function firstSegment(path: string) {

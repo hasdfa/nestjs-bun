@@ -460,6 +460,13 @@ test('unsupported httpsOptions keys throw before binding', () => {
   expect(adapter.getHttpServer()).toBeUndefined();
 });
 
+test('empty TLS options do not fall back to plain HTTP', () => {
+  for (const tls of [{}, { key: undefined, cert: undefined }]) {
+    expect(() => new BunAdapter().initHttpServer({ httpsOptions: tls })).toThrow('TLS options are empty');
+    expect(() => new BunAdapter({ serve: { tls } }).initHttpServer({})).toThrow('TLS options are empty');
+  }
+});
+
 test('an empty port or socket path keeps the requested hostname', async () => {
   const serve = spyOn(Bun, 'serve').mockImplementation((() => ({ stop() {} })) as unknown as typeof Bun.serve);
   try {

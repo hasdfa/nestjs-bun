@@ -62,6 +62,8 @@ export class BunHttpServer extends EventEmitter {
       }
     });
     this.#tls = appOptions.httpsOptions ? nestTls(appOptions.httpsOptions) : options.tls;
+    // Bun would serve plain HTTP.
+    if (this.#tls && Object.values(this.#tls).every(value => !value)) throw new TypeError('The TLS options are empty');
     if (this.#tls) Object.setPrototypeOf(this, tlsShimPrototype);
   }
 

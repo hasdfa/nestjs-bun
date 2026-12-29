@@ -13,6 +13,7 @@ Native Bun HTTP and WebSocket adapters for NestJS 11 and 12, plus modules for Bu
 
 ## New in 1.5
 
+- 1.5.2 fixes the findings of a security audit, among them requests with a trailing slash that skipped middleware and small JSON bodies that blocked the server. Upgrade from any earlier version and read the [changelog](CHANGELOG.md#152).
 - 1.5.1 fixes security-relevant differences from Nest in `BunValidationPipe`, `enableCors({ origin: undefined })` and `strictTrailingSlash`, and many smaller ones. Upgrade from any earlier version and read the [changelog](CHANGELOG.md#151).
 - [`BunValidationPipe`](#validation) replaces `ValidationPipe` with the same DTO classes, options and error replies, and served about 1.5× as many requests per second in the [benchmark](#http-adapters).
 - [Validation with Zod](#schemas-instead-of-classes) on Nest 11 and 12.

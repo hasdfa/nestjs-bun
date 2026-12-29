@@ -110,3 +110,28 @@ test('native GET cache tracks registrations and still matches overlapping routes
     await server.close();
   }
 });
+
+test('nested route buckets retain ancestor order and isolate sibling mounts across cache hits', async () => {
+  const adapter = new BunAdapter();
+  const calls: string[] = [];
+  const record = (name: string) => (_req: BunRequestWrapper, _res: BunResponseWrapper, next: () => void) => {
+    calls.push(name);
+    next();
+  };
+  adapter.use('/api/v1/users', record('users'));
+  adapter.get('/api/:version/*rest', (_req, _res, next) => { calls.push('broad'); next?.(); });
+  adapter.use('/api/v1', record('v1'));
+  adapter.use('/api/v1/us:tail', record('partial'));
+  adapter.use(['/api/v1/users', '/api/v1/posts'], record('either'));
+  adapter.get('/api/v1/users/:id', (_req, res) => res.end());
+  adapter.get('/api/v1/posts/new', (_req, res) => res.end());
+  for (const [path, expected] of [
+    ['users/1', ['users', 'broad', 'v1', 'partial', 'either']],
+    ['posts/new', ['broad', 'v1', 'either']],
+    ['users/2', ['users', 'broad', 'v1', 'partial', 'either']],
+  ] as const) {
+    calls.length = 0;
+    expect((await adapter.dispatch(new Request('http://localhost/api/v1/' + path))).status).toBe(200);
+    expect(calls).toEqual([...expected]);
+  }
+});

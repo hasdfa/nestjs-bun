@@ -67,10 +67,11 @@ function regExpMount(expression: RegExp): Layer['matches'] {
   return (candidate, url) => (matches(candidate) || (url[candidate.length] === '/' && matches(candidate + '/'))) && noParams;
 }
 
-function firstSegment(path: string) {
-  const end = path.indexOf('/', 1);
-  return end === -1 ? path : path.slice(0, end);
-}
+type Bucket = {
+  layers: Layer[];
+  parent?: Bucket;
+  children?: Map<string, Bucket>;
+};
 
 function addLayer(map: Map<string, Layer[]>, key: string, layer: Layer) {
   const layers = map.get(key);
@@ -80,9 +81,8 @@ function addLayer(map: Map<string, Layer[]>, key: string, layer: Layer) {
 
 export class Router {
   private readonly staticRoutes = new Map<string, Layer[]>();
-  private readonly dynamicRoutes = new Map<string, Layer[]>();
-  private readonly middleware: Layer[] = [];
-  private readonly candidateCache = new Map<Layer[] | undefined, Map<string, Layer[]>>();
+  private readonly root: Bucket = { layers: [] };
+  private readonly candidateCache = new Map<Layer[], Map<string, Layer[]>>();
   private readonly nativeGets = new Map<string, Layer[]>();
   private order = 0;
   notFound?: Handler;
@@ -107,31 +107,54 @@ export class Router {
   use(path: MountPath | Handler | Handler[], ...handlers: (Handler | Handler[])[]) {
     const mounted = !([path].flat() as unknown[]).some(item => typeof item === 'function');
     const paths = mounted ? [path].flat() as (string | RegExp)[] : ['/'];
-    const layers = paths.map(item => item instanceof RegExp ? regExpMount(item) : this.mount(item));
+    const layers = paths.map(item => item instanceof RegExp ? { matches: regExpMount(item), prefix: '' } : this.mount(item));
     for (const fn of (mounted ? handlers : [path as Handler, ...handlers]).flat()) {
-      const matches: Layer['matches'] = layers.length === 1 ? layers[0] : (candidate, url) => {
-        for (const layer of layers) {
+      const matches: Layer['matches'] = layers.length === 1 ? layers[0].matches : (candidate, url) => {
+        for (const { matches: layer } of layers) {
           const params = layer ? layer(candidate, url) : noParams;
           if (params !== false) return params;
         }
         return false;
       };
-      this.addMiddleware({ kind: 'middleware', fn, matches, order: this.order++ });
+      this.addMiddleware({ kind: 'middleware', fn, matches, order: this.order++ }, layers.length === 1 ? layers[0].prefix : '');
     }
   }
 
-  private addMiddleware(layer: Layer) {
-    this.middleware.push(layer);
+  // Index only complete literal segments. Partial segments and optional groups still need the matcher.
+  private bucket(path: string, register = false) {
+    let bucket = this.root;
+    for (let start = 1; start < path.length && (register || bucket.children);) {
+      const slash = path.indexOf('/', start);
+      const segment = slash === -1 ? path.slice(start) : path.slice(start, slash);
+      let child = bucket.children?.get(segment);
+      if (!child) {
+        if (!register) break;
+        child = { layers: [], parent: bucket };
+        (bucket.children ??= new Map()).set(segment, child);
+      }
+      bucket = child;
+      if (slash === -1) break;
+      start = slash + 1;
+    }
+    return bucket;
+  }
+
+  private addMiddleware(layer: Layer, prefix = '') {
+    this.bucket(prefix, true).layers.push(layer);
     this.candidateCache.clear();
     this.nativeGets.clear();
   }
 
-  private mount(path: string): Layer['matches'] {
+  private mount(path: string) {
     const pattern = stripTrailingSlash(normalizePath(path.startsWith('/') ? path : '/' + path));
     const tokens = parse(pattern).tokens;
-    if (tokens.length !== 1 || tokens[0].type !== 'text') return this.matcher(pattern, false);
+    if (tokens.length !== 1 || tokens[0].type !== 'text') {
+      const text = tokens[0]?.type === 'text' ? tokens[0].value : '';
+      return { prefix: text.slice(0, text.lastIndexOf('/')), matches: this.matcher(pattern, false) };
+    }
     const literal = tokens[0].value;
-    return literal === '/' ? undefined : candidate => isMounted(candidate, literal) && noParams;
+    const matches: Layer['matches'] = literal === '/' ? undefined : candidate => isMounted(candidate, literal) && noParams;
+    return { prefix: literal, matches };
   }
 
   useParser(parser: BodyParser) {
@@ -164,6 +187,8 @@ export class Router {
     const pattern = this.strictTrailingSlash && exact ? normalized : stripTrailingSlash(normalized);
     const tokens = parse(pattern).tokens;
     const literal = tokens.length === 1 && tokens[0].type === 'text' ? tokens[0].value : undefined;
+    const prefix = tokens[0]?.type === 'text' ? tokens[0].value : '';
+    const mount = literal ?? prefix.slice(0, prefix.lastIndexOf('/'));
     const layer: Layer = { kind, method, fn, order: this.order++ };
     if (kind === 'route') layer.route = { path: pattern };
     if (kind === 'middleware') {
@@ -172,12 +197,10 @@ export class Router {
         const inside = literal + '/';
         layer.matches = candidate => (candidate === literal || (!exact && candidate.startsWith(inside))) && noParams;
       }
-      this.middleware.push(layer);
+      this.bucket(mount, true).layers.push(layer);
     } else if (literal !== undefined) {
       addLayer(this.staticRoutes, literal, layer);
     } else {
-      const prefix = tokens[0]?.type === 'text' ? tokens[0].value : '';
-      const end = prefix.indexOf('/', 1);
       if (exact && prefix.endsWith('/') && tokens.length === 2 && tokens[1].type === 'param') {
         const name = tokens[1].name;
         layer.matches = candidate => {
@@ -191,7 +214,7 @@ export class Router {
           return params;
         };
       } else layer.matches = this.matcher(pattern, exact, true);
-      addLayer(this.dynamicRoutes, end === -1 ? '' : prefix.slice(0, end), layer);
+      this.bucket(mount, true).layers.push(layer);
     }
     this.candidateCache.clear();
     this.nativeGets.clear();
@@ -199,25 +222,25 @@ export class Router {
 
   private candidates(method: string, path: string) {
     const fixed = this.staticRoutes.get(path);
-    const dynamic = fixed ? undefined : this.dynamicRoutes.get(firstSegment(path));
-    const key = fixed ?? dynamic;
+    const dynamic = fixed ? undefined : this.bucket(path);
+    const key = fixed ?? dynamic!.layers;
     let methods = this.candidateCache.get(key);
     const cached = methods?.get(method);
     if (cached) return cached;
     const verb = registeredMethods.has(method) ? method : '';
     if (!verb && methods?.has('')) return methods.get('')!;
-    const bucket = fixed ? this.dynamicRoutes.get(firstSegment(path)) : dynamic;
-    const unbucketed = this.dynamicRoutes.get('');
-    // Only cache registered verbs and route buckets, never arbitrary request strings.
-    const candidates = [...this.middleware, ...(fixed ?? []), ...(bucket ?? []), ...(unbucketed ?? [])]
-      .filter(layer => methodMatches(layer.method, method))
-      .sort((a, b) => a.order - b.order);
+    // Cache by registration, never by arbitrary request strings.
+    const candidates = fixed ? [...fixed] : [];
+    for (let bucket: Bucket | undefined = dynamic ?? this.bucket(path); bucket; bucket = bucket.parent) {
+      for (const layer of bucket.layers) candidates.push(layer);
+    }
+    const matching = candidates.filter(layer => methodMatches(layer.method, method)).sort((a, b) => a.order - b.order);
     if (!methods) {
       methods = new Map();
       this.candidateCache.set(key, methods);
     }
-    methods.set(verb, candidates);
-    return candidates;
+    methods.set(verb, matching);
+    return matching;
   }
 
   dispatch(req: BunRequestWrapper, res: BunResponseWrapper) {

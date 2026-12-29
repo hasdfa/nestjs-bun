@@ -1,11 +1,11 @@
-import { afterEach, expect, test } from 'bun:test';
+import { afterEach, expect, spyOn, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { Body, Controller, Get, Module, Post } from '@nestjs/common';
+import { Body, Controller, Get, Logger, Module, Post } from '@nestjs/common';
 import type { INestApplication, NestApplicationOptions, Type } from '@nestjs/common';
 import { NestApplication } from '@nestjs/core';
 import { IoAdapter } from '@nestjs/platform-socket.io';
@@ -431,6 +431,24 @@ test.each([
   class SecondPath {}
   const { app } = await appFor([FirstPath, SecondPath]);
   await expect(app.init()).rejects.toThrow(/path.*spells.*IoAdapter.*own port/i);
+});
+
+test.each(['verifyClient', 'allowRequest'])('%s of a later gateway on the same path is reported', async option => {
+  const warn = spyOn(Logger.prototype, 'warn').mockImplementation(() => {});
+  try {
+    @WebSocketGateway()
+    class First {}
+    @WebSocketGateway({ [option]: () => false })
+    class Second {}
+    const { app } = await appFor([First, Second]);
+    // Nest before 11.2.10 starts and ignores the option, later versions refuse it.
+    await app.init().catch(() => {});
+    expect(warn.mock.calls.map(([message]) => message)).toContain(
+      `Second sets ${option}, which BunIoAdapter never runs. Check clients in Socket.IO middleware instead.`,
+    );
+  } finally {
+    warn.mockRestore();
+  }
 });
 
 test('static namespaces and origins can be authorized in Socket.IO middleware', async () => {

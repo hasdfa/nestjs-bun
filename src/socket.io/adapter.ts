@@ -224,8 +224,14 @@ export class BunIoAdapter extends IoAdapter {
     for (const module of this.app.get(ModulesContainer).values()) {
       for (const { metatype } of module.providers.values()) {
         if (!metatype || !Reflect.hasMetadata(GATEWAY_METADATA, metatype) || Reflect.getMetadata(PORT_METADATA, metatype) !== 0) continue;
-        const { path, namespace } = Reflect.getMetadata(GATEWAY_OPTIONS, metatype) as GatewayOptions;
+        const gateway = Reflect.getMetadata(GATEWAY_OPTIONS, metatype) as GatewayOptions & Record<string, unknown>;
+        const { path, namespace } = gateway;
         validateNamespace(namespace);
+        // Nest before 11.2.10 ignores the options of a later gateway on the same path, so validate() never sees them.
+        const check = ['verifyClient', 'allowRequest'].find(key => gateway[key] != null);
+        if (check) {
+          this.engineLogger.warn(`${metatype.name} sets ${check}, which BunIoAdapter never runs. Check clients in Socket.IO middleware instead.`);
+        }
         if (path !== undefined && typeof path !== 'string') refuse('path', 'expected a string');
         const effectivePath = gatewayPath(path);
         if (paths.has(effectivePath) && paths.get(effectivePath) !== path) duplicatePath(effectivePath);

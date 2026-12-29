@@ -429,7 +429,7 @@ Put checks that must run before Engine.IO creates a session in a reverse proxy.
 | Behavior | Nest 12.6.x | Nest 11.0.1 through 11.x |
 | --- | --- | --- |
 | Creating gateway and namespaced joins | Adapter validates the supplied options at startup | Same |
-| Later gateway sharing a path without a namespace | Nest rejects differing connection hooks and warns about other ignored options | Nest 11.0.1 silently uses the first gateway's options |
+| Later gateway sharing a path without a namespace | Nest rejects differing connection hooks and warns about other ignored options | Before 11.2.10, Nest uses the first gateway's options. The adapter logs a warning for `allowRequest` and `verifyClient` |
 | Different spellings of the same path | Rejected | Rejected |
 | Acknowledgments | Returned values and manual `@Ack()` | Returned values throughout. Manual `@Ack()` requires a version that exports it, such as 11.2.14 |
 | Message handling | Nest's per-event concurrency limits, error isolation, and repeated-binary checks | Inherits the installed Nest adapter's behavior. Those checks are absent in 11.0.1 |

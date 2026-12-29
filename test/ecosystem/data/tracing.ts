@@ -18,7 +18,7 @@ export function trackRoute(req: BunRequestWrapper, _res: unknown, next: () => vo
 /** Starts a server span per request. It ends when the response is ready, before a streamed body is sent. */
 export const traceRequests: BunAdapterOptions['wrapDispatch'] = next => (request, server) => {
   const parent = propagation.extract(context.active(), request.headers, headers);
-  const attributes = { 'http.request.method': request.method, 'url.path': new URL(request.url).pathname };
+  const attributes = { 'http.request.method': request.method, 'url.path': URL.parse(request.url)?.pathname };
   return tracer.startActiveSpan(request.method, { kind: SpanKind.SERVER, attributes }, parent, async span => {
     try {
       const response = await next(request, server);

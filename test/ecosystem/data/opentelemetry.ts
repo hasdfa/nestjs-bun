@@ -150,3 +150,10 @@ test('server spans record the route and the final status, also for errors and un
     expect(server.map(span => [span.name, span.attributes['http.response.status_code'], span.status.code])).toEqual([[name, status, code]]);
   }
 });
+
+test('a request with an invalid Host header is traced and answered', async () => {
+  const app = await create(TracedModule, new BunAdapter({ wrapDispatch: traceRequests }));
+  await listen(app);
+  const child = Bun.spawn(['curl', '-sS', '-o', '/dev/null', '-w', '%{http_code}', '-H', 'Host: a b', await app.getUrl() + '/traced/users/7']);
+  expect(await new Response(child.stdout).text()).toBe('200');
+});

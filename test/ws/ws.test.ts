@@ -372,6 +372,24 @@ test('queued messages drain in order and release capacity', async () => {
   }
 });
 
+test('disconnect removes each gateway listener and cancels outstanding replies', () => {
+  const adapter = new BunWsAdapter();
+  const sent: string[] = [];
+  const socket = { readyState: 1, send: (frame: string) => sent.push(frame) };
+  const client = new BunWsClient(socket as unknown as Bun.ServerWebSocket<BunUpgrade>, '');
+  const replies = new Subject<number>();
+  const handler = { message: 'go', callback: () => replies, isAckHandledManually: false };
+  for (let i = 0; i < 2; i++) adapter.bindMessageHandlers(client, [handler], () => replies);
+  client.emit('message', { event: 'go' });
+  replies.next(1);
+  client.emit('disconnect');
+  replies.next(2);
+  expect(sent).toEqual(['1', '1']);
+  expect(replies.observed).toBe(false);
+  expect(client.listenerCount('message')).toBe(0);
+  expect(client.listenerCount('disconnect')).toBe(0);
+});
+
 test('a large backlog of synchronous handlers drains without recursive subscriptions', () => {
   const adapter = new BunWsAdapter(undefined, { maxConcurrentMessages: 1, maxQueuedMessages: 2_000 });
   const sent: string[] = [];

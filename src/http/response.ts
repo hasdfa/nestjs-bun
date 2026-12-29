@@ -264,6 +264,8 @@ export class BunResponseWrapper {
   }
 
   commit(body?: BodyInit | null) {
+    // Nothing reads a stream that cannot be sent, so its source would stay open.
+    if (body instanceof ReadableStream && (this.#response || !this.canSendBody)) void body.cancel().catch(() => undefined);
     if (this.#response) return this;
     if (this.hooked) this.replay(body);
     else if (this.#node?.observed && body instanceof ReadableStream && this.canSendBody) this.stream(body);
@@ -369,7 +371,10 @@ export class BunResponseWrapper {
   }
 
   webResponse(response: Response, statusCode = response.status) {
-    if (this.headersSent) return this;
+    if (this.headersSent) {
+      void response.body?.cancel().catch(() => undefined);
+      return this;
+    }
     if (response.bodyUsed || response.body?.locked) throw new TypeError('Response body is already used or locked');
     this.status(statusCode);
     for (const [name, value] of response.headers) {
@@ -388,6 +393,10 @@ export class BunResponseWrapper {
 
   async file(file: StreamableFile) {
     const stream = file.getStream();
+    if (this.#response) {
+      stream.destroy();
+      return this;
+    }
     const { type, disposition, length } = file.getHeaders();
     if (!this.getHeader('content-type')) this.setHeader('content-type', type);
     if (disposition !== undefined && !this.getHeader('content-disposition')) this.setHeader('content-disposition', disposition);

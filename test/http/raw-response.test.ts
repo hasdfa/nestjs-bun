@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { StreamableFile } from '@nestjs/common';
 import { pipeline } from 'node:stream/promises';
 import { Readable } from 'node:stream';
 import { BunResponseWrapper } from '../../src/http/response.js';
@@ -143,3 +144,41 @@ for (const started of [false, true]) {
     expect((await res.result()).status).toBe(started ? 200 : 500);
   });
 }
+
+const unread = () => {
+  const source = new Readable({ read() { this.push(Buffer.alloc(16)); } });
+  return { source, web: Readable.toWeb(source) as unknown as ReadableStream };
+};
+const replied = () => new BunResponseWrapper('GET').status(503).end('timeout');
+
+test('a body stream that cannot be sent is closed', async () => {
+  const cases: [string, (body: ReturnType<typeof unread>) => unknown][] = [
+    ['commit on HEAD', ({ web }) => new BunResponseWrapper('HEAD').commit(web)],
+    ['commit with 204', ({ web }) => new BunResponseWrapper('GET').status(204).commit(web)],
+    ['commit after a reply', ({ web }) => replied().commit(web)],
+    ['web Response after a reply', ({ web }) => replied().webResponse(new Response(web))],
+    ['file after a reply', ({ source }) => replied().file(new StreamableFile(source))],
+    ['silent file after a reply', body => {
+      body.source = new Readable({ read() {} });
+      void replied().file(new StreamableFile(body.source));
+    }],
+  ];
+  for (const [name, send] of cases) {
+    const body = unread();
+    await send(body);
+    await Bun.sleep(5);
+    expect([name, body.source.destroyed]).toEqual([name, true]);
+  }
+});
+
+test('a file is closed when another reply is sent while its first chunk is read', async () => {
+  const res = new BunResponseWrapper('GET');
+  const source = new Readable({ read() {} });
+  const sending = res.file(new StreamableFile(source));
+  res.status(503).end('timeout');
+  source.push('late');
+  await sending;
+  await Bun.sleep(5);
+  expect(source.destroyed).toBe(true);
+  expect(await (await res.result()).text()).toBe('timeout');
+});

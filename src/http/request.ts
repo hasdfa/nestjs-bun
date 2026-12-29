@@ -26,7 +26,8 @@ class RequestSocket extends EventEmitter {
   }
 
   get encrypted() {
-    return this.request.url.startsWith('https:');
+    // The URL has no scheme when the Host header is missing or invalid.
+    return this.server?.protocol === 'https' || this.request.url.startsWith('https:');
   }
 
   get destroyed() {

@@ -8,6 +8,7 @@ import type {
   ArgumentsHost, ExceptionFilter, MiddlewareConsumer, NestModule,
 } from '@nestjs/common';
 import { mkdtemp, rm } from 'node:fs/promises';
+import { connect } from 'node:tls';
 import { WsAdapter } from '@nestjs/platform-ws';
 import { WebSocketGateway } from '@nestjs/websockets';
 import { BunAdapter, BunRequestWrapper, BunResponseWrapper } from '../../../src/http/index.js';
@@ -392,11 +393,22 @@ test('Nest httpsOptions serves a real TLS request and reports https in getUrl', 
     expect(generated.exitCode).toBe(0);
     const [key, cert] = await Promise.all([Bun.file(keyPath).text(), Bun.file(certPath).text()]);
     const app = await create(TestModule, new BunAdapter(), { httpsOptions: { key, cert } });
+    const report: Handler = (req, res, next) => {
+      res.setHeader('x-encrypted', String(req.socket.encrypted));
+      next();
+    };
+    app.use(report);
     await app.listen(0, '127.0.0.1');
     const url = await app.getUrl();
     expect(url).toMatch(/^https:\/\/127\.0\.0\.1:\d+$/);
     const response = await fetch(url + '/health', { tls: { ca: cert } });
     expect(response.status).toBe(200);
+    // Bun reports a relative URL for this Host.
+    const { promise, resolve, reject } = Promise.withResolvers<string>();
+    const socket = connect({ host: '127.0.0.1', port: Number(new URL(url).port), ca: cert }).on('error', reject);
+    socket.once('data', reply => { socket.destroy(); resolve(reply.toString()); });
+    socket.write('GET /health HTTP/1.1\r\nHost: a/b\r\n\r\n');
+    expect((await promise).toLowerCase()).toContain('x-encrypted: true');
   } finally {
     await rm(directory, { recursive: true, force: true });
   }

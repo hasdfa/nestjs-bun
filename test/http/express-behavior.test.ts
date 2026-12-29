@@ -87,6 +87,16 @@ test('an origin that is not set does not open CORS', async () => {
   }
 });
 
+test('only credentials: true allows credentials', async () => {
+  @Module({ controllers: [Routes] }) class App {}
+  for (const [credentials, expected] of [[true, 'true'], ['false', null], [undefined, null]] as const) {
+    const app = await create(App);
+    app.enableCors({ origin: true, credentials } as Parameters<typeof app.enableCors>[0]);
+    const response = await (await listen(app))('/ab', { headers: { origin: 'https://example.com' } });
+    expect(response.headers.get('access-control-allow-credentials')).toBe(expected);
+  }
+});
+
 test('bodies with a compression, a charset or many fields', async () => {
   @Module({ controllers: [Routes] }) class App {}
   const app = await create(App, new BunAdapter(), { rawBody: true });

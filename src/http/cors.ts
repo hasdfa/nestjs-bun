@@ -50,7 +50,7 @@ export function cors(config: CorsOptions | CorsOptionsDelegate<BunRequestWrapper
       if (allowed === '*') res.setHeader('access-control-allow-origin', '*');
       else if (typeof allowed === 'string') res.setHeader('access-control-allow-origin', allowed);
       else if (origin && matches(allowed, origin)) res.setHeader('access-control-allow-origin', origin);
-      if (config.credentials) res.setHeader('access-control-allow-credentials', 'true');
+      if (config.credentials === true) res.setHeader('access-control-allow-credentials', 'true');
       if (exposedHeaders) res.setHeader('access-control-expose-headers', exposedHeaders);
       if (req.method !== 'OPTIONS') return next();
 

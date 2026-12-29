@@ -10,6 +10,34 @@ export const handshakes = Symbol('pending handshakes');
 export type WsMessage = { event: string | number; data?: unknown; [ackKey]?: (response?: unknown) => void };
 
 let serverId = 0;
+const maxDepth = 1_000;
+
+/** Bun can take seconds to stringify a small but deeply nested value, which exception replies echo. */
+function isTooDeep(json: string): boolean {
+  // Every level needs an opening and a closing character, so most messages skip the scan.
+  if (json.length <= maxDepth * 2) return false;
+  let openers = 0;
+  for (const opener of '[{') {
+    for (let i = json.indexOf(opener); i !== -1 && openers <= maxDepth; i = json.indexOf(opener, i + 1)) openers++;
+  }
+  if (openers <= maxDepth) return false;
+  let depth = 0;
+  let quoted = false;
+  for (let i = 0; i < json.length; i++) {
+    const char = json[i];
+    if (quoted) {
+      if (char === '\\') i++;
+      else if (char === '"') quoted = false;
+    } else if (char === '"') {
+      quoted = true;
+    } else if (char === '[' || char === '{') {
+      if (++depth > maxDepth) return true;
+    } else if (char === ']' || char === '}') {
+      depth--;
+    }
+  }
+  return false;
+}
 
 export class BunWsServer extends EventEmitter {
   readonly clients = new Set<BunWsClient>();
@@ -50,7 +78,9 @@ export class BunWsServer extends EventEmitter {
         if (this.closing || client?.readyState !== 1) return;
         let message: unknown;
         try {
-          message = JSON.parse(frame.toString());
+          const json = frame.toString();
+          if (isTooDeep(json)) return;
+          message = JSON.parse(json);
         } catch {
           return;
         }

@@ -114,6 +114,7 @@ export function parseMultipart(
   const caps = { ...defaultLimits, ...limits };
   let state: State = 'preamble';
   let buffer: Buffer = Buffer.from('\r\n');
+  let held: Buffer | undefined;
   let active: PartSink | void;
   let field: Buffer[] | undefined;
   let name = '';
@@ -160,7 +161,13 @@ export function parseMultipart(
         if (done) break;
         if (state === 'epilogue') continue;
         const chunk = Buffer.from(value.buffer, value.byteOffset, value.byteLength);
-        buffer = buffer.length ? Buffer.concat([buffer, chunk]) : chunk;
+        if (held && buffer.length + chunk.length <= held.length) {
+          chunk.copy(held, buffer.length);
+          buffer = held.subarray(0, buffer.length + chunk.length);
+        } else {
+          buffer = buffer.length ? Buffer.concat([buffer, chunk]) : chunk;
+          held = undefined;
+        }
         while (buffer.length) {
           if (state === 'preamble' || state === 'body') {
             const index = buffer.indexOf(delimiter);
@@ -206,9 +213,15 @@ export function parseMultipart(
               throw malformed();
             }
             if (index < 0) {
-              buffer = Buffer.from(buffer);
+              // Room for the longest header, so tiny chunks do not copy it again on every read.
+              if (!held) {
+                held = Buffer.allocUnsafeSlow(2 * maxHeaderBytes);
+                buffer.copy(held);
+                buffer = held.subarray(0, buffer.length);
+              }
               break;
             }
+            held = undefined;
             if (++parts > caps.parts) throw new MultipartError('Too many parts', 'LIMIT_PART_COUNT');
             const part = partHeaders(buffer.subarray(0, index), caps.headerPairs);
             name = part.name;

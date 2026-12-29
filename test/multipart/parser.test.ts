@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, spyOn, test } from 'bun:test';
 import { parseMultipart } from '../../src/multipart/parser.js';
 import type { MultipartLimits, UploadedMultipartFile } from '../../src/multipart/index.js';
 
@@ -117,6 +117,19 @@ describe('multipart parser', () => {
     await parser.parse();
     expect(sent).toBe(1025);
     expect(parser.bufferedBytes()).toBe(0);
+  });
+
+  test('does not copy a held part header again for every tiny chunk', async () => {
+    const body = Buffer.from(part('a', 'name=f', 'X-Extra: ' + 'x'.repeat(8000) + '\r\n') + close);
+    const concat = spyOn(Buffer, 'concat');
+    try {
+      const { result, events } = run(Array.from(body, byte => Uint8Array.of(byte)));
+      await result;
+      expect(events).toEqual([['f', 'a']]);
+      expect(concat.mock.calls.length).toBeLessThan(100);
+    } finally {
+      concat.mockRestore();
+    }
   });
 
   test('preserves the caller cancellation reason during a stalled read', async () => {

@@ -163,7 +163,7 @@ export function memoryStorage(): StorageEngine {
           size += chunk.length;
         },
         async end() {
-          const buffer = Buffer.concat(chunks, size);
+          const buffer = chunks.length === 1 ? chunks[0] : Buffer.concat(chunks, size);
           chunks.length = 0;
           return { ...file, size, buffer };
         },

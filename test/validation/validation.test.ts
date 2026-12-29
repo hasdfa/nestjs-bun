@@ -5,7 +5,7 @@ import { APP_PIPE } from '@nestjs/core';
 import { Expose, Transform, Type } from 'class-transformer';
 import {
   Allow, ArrayMaxSize, IsArray, IsBoolean, IsDate, IsEmail, IsIn, IsInt, IsNumber, IsOptional, IsString, Length, Max, MaxLength, Min,
-  Validate, ValidateBy, ValidateIf, ValidateNested, ValidatorConstraint, registerDecorator, useContainer,
+  Validate, ValidateBy, ValidateIf, ValidateNested, ValidatorConstraint, getMetadataStorage, registerDecorator, useContainer,
 } from 'class-validator';
 import { BunValidationPipe } from '../../src/validation/index.js';
 import { httpApps, listen } from '../helpers.js';
@@ -368,6 +368,87 @@ test('collections, numeric names and repeated decorators behave as in the librar
   class Form { @Allow() @Type(() => Base) item = new Derived() }
   await same(Pipe => new Pipe({ whitelist: true }).transform({}, body(Form)));
 });
+
+type Dto = new () => object;
+/** Copies the decorators to a class without a common ancestor, as PartialType() and PickType() of @nestjs/mapped-types do. */
+async function mapped(parent: Dto, partial: boolean, picked: (name: string) => boolean): Promise<Dto> {
+  const { defaultMetadataStorage: { _typeMetadatas: types } } = await import('class-transformer/cjs/storage.js' as string);
+  class Mapped { constructor() { for (const [name, value] of Object.entries(new parent())) if (value !== undefined && picked(name)) Object.assign(this, { [name]: value }); } }
+  const rules = getMetadataStorage();
+  const found = rules.getTargetValidationMetadatas(parent, undefined as never, false, false).filter(rule => picked(rule.propertyName));
+  for (const rule of found) {
+    rules.addValidationMetadata({ ...rule, target: Mapped });
+    const type: unknown = Reflect.getMetadata('design:type', parent.prototype, rule.propertyName);
+    if (type) Reflect.defineMetadata('design:type', type, Mapped.prototype, rule.propertyName);
+  }
+  if (partial) for (const { propertyName } of found) IsOptional()(Mapped.prototype, propertyName);
+  const copied = new Map<string, object>();
+  for (let owner: Dto = parent; owner !== Function.prototype as unknown; owner = Object.getPrototypeOf(owner)) {
+    for (const [name, type] of types.get(owner) ?? []) if (picked(name) && !copied.has(name)) copied.set(name, { ...type, target: Mapped });
+  }
+  if (copied.size) types.set(Mapped, copied);
+  return Mapped;
+}
+
+test('generated classes with inheritance and mapped types match ValidationPipe', async () => {
+  const names = ['a', 'b', 'c', 'd', '1', '0', 'name', 'length'];
+  type Fields = Map<string, () => unknown>;
+  const make = (fields: Fields) => () => some(Object.fromEntries(fields));
+  const field = (child?: [Dto, Fields]): [PropertyDecorator[], unknown, () => unknown] => {
+    const options = random(6) ? {} : pick([{ always: true }, { groups: ['admin'] }, { each: true }, { validateIf: (object: { a?: unknown }) => object.a !== 1 }]);
+    const kinds: (() => [PropertyDecorator[], unknown, () => unknown])[] = [
+      () => [[IsString(options), MaxLength(4)], String, () => pick(['a', '5', ''])], () => [[IsInt(options)], Number, () => pick([1, 5])],
+      () => [[IsNumber({}, options), Type(() => Number)], Number, () => pick(['5', 5])], () => [[IsDate(options), Type(() => Date)], Date, () => '2026-01-01'],
+      () => [[IsString({ each: true }), ArrayMaxSize(3)], Array, list(() => 'a')], () => [[Allow()], pick([Object, String, Array]), odd], () => [[], undefined, leaf],
+      () => [[ValidateBy({ name: 'sees', validator: { validate: (_, args) => !(args!.object as { c?: { other?: unknown } }).c?.other } }, options)], Object, leaf],
+    ];
+    if (!child || random(3)) return pick(kinds)();
+    const [type, fields] = child;
+    return random(2) ? [[ValidateNested(options), ...random(4) ? [Type(() => type)] : []], type, make(fields)]
+      : [[ValidateNested({ each: true }), Type(() => type)], Array, list(make(fields))];
+  };
+  const original = spyOn(ValidationPipe.prototype, 'transform');
+  let fast = 0;
+  try {
+    for (let round = 0; round < 60; round++) {
+      const pool: [Dto, Fields][] = [];
+      for (let index = 0; index < 4; index++) {
+        const [parent, inherited] = pool.length && random(2) ? pick(pool) : [class {}, new Map<string, () => unknown>()];
+        const value = leaf();
+        const Generated = random(4) ? class extends parent {} : class extends parent { b = value; };
+        const fields: Fields = new Map(inherited);
+        for (const name of names.filter(() => !random(3))) {
+          const [decorators, design, valid] = field(pool.length ? pick(pool) : undefined);
+          const condition = pick([[], [], [IsOptional()], [ValidateIf((_, item) => item !== undefined)], [ValidateIf((object: { d?: { other?: unknown } }) => !object.d?.other)]]);
+          if (design) Reflect.defineMetadata('design:type', design, Generated.prototype, name);
+          for (const decorate of [...condition, ...decorators]) decorate(Generated.prototype, name);
+          fields.set(name, valid);
+        }
+        pool.push([Generated, fields]);
+        const left = names.filter(() => random(3));
+        if (!random(3)) pool.push([await mapped(Generated, !random(2), name => left.includes(name)), fields]);
+      }
+      for (const options of optionSets) {
+        const [metatype, fields] = pick(pool);
+        const pipes = [new ValidationPipe(options), new BunValidationPipe(options)] as const;
+        for (let run = 0; run < 4; run++) {
+          const start = seed;
+          const first = make(fields)();
+          seed = start;
+          const second = make(fields)();
+          const expected = await outcome(pipes[0], first, body(metatype));
+          original.mockClear();
+          const actual = await outcome(pipes[1], second, body(metatype));
+          expect({ options, round, start, ...actual }).toEqual({ options, round, start, ...expected });
+          if (!('error' in (expected.result as object)) && !original.mock.calls.length) fast++;
+        }
+      }
+    }
+  } finally {
+    original.mockRestore();
+  }
+  expect(fast).toBeGreaterThan(100);
+}, 60_000);
 
 test('request-scoped pipes leave nothing behind', async () => {
   const { defaultMetadataStorage } = await import('class-transformer/cjs/storage.js' as string);

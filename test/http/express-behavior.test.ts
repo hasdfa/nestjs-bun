@@ -97,6 +97,15 @@ test('only credentials: true allows credentials', async () => {
   }
 });
 
+test('an async origin check that fails behind a CORS delegate answers the request', async () => {
+  @Module({ controllers: [Routes] }) class App {}
+  const app = await create(App);
+  const origin = async () => { throw new Error('test'); };
+  app.enableCors((_: unknown, done: Function) => done(null, { origin }));
+  const response = await (await listen(app))('/ab', { signal: AbortSignal.timeout(2000) });
+  expect(response.status).toBe(500);
+});
+
 test('bodies with a compression, a charset or many fields', async () => {
   @Module({ controllers: [Routes] }) class App {}
   const app = await create(App, new BunAdapter(), { rawBody: true });

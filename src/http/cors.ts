@@ -30,7 +30,8 @@ export function cors(config: CorsOptions | CorsOptionsDelegate<BunRequestWrapper
     return (req, res, next) => config(req, (error, options) => {
       if (error) return next(error);
       try {
-        cors(options)(req, res, next);
+        const result = cors(options)(req, res, next);
+        if (result instanceof Promise) void result.catch(next);
       } catch (cause) {
         next(cause);
       }

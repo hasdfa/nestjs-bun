@@ -1,5 +1,43 @@
 # Changelog
 
+## Unreleased
+
+Security fixes:
+
+- Middleware bound to patterns such as `files/{:id}` or `files/*path`, or to a regular expression such as `/^\/admin\/.*/`, did not run for `/files/` or `/admin/`, although a wildcard route could answer it.
+- `exclude('files')` also skipped the middleware for `/files/` when only a wildcard route such as `files/{*path}` answers it. This needs Nest 11.2.10 or later. Earlier versions do the same on Express.
+- JSON bodies and WebSocket or Socket.IO messages nested deeper than 5000 levels are refused. On Bun, a small message of this kind could block the server for seconds when it was echoed, logged or repeated in an error reply. HTTP answers 400, `BunWsAdapter` ignores the message and `BunIoAdapter` closes the connection.
+- An empty port or `serve.unix` no longer drops the hostname and listens on every interface.
+- Empty `httpsOptions` or `serve.tls` now stop startup instead of serving plain HTTP. Pass `undefined` to turn TLS off.
+- `enableCors()` allows credentials only for `credentials: true`, as on Express. The string `'false'` enabled them.
+- Close files and streams passed to a response that was already sent or cannot have a body. Each such request left a file open.
+- Stop a source piped to `res.raw` when the reply has no body, such as for `HEAD`. A source that is still running after 10 seconds is cut off.
+- Fix high CPU use when multipart part headers arrive in very small chunks.
+- `BunValidationPipe` reused the first instance of a constraint class from the class-validator container if the class was named `CustomConstraint`.
+- Reject Redis request ids longer than 256 characters, like Nest 12. Every streamed reply repeats the id.
+- Keep the Redis password out of pattern subscription errors.
+- Route `CONNECT` requests by their full target. The first path segment could be dropped, which could bypass path rules in `wrapDispatch`.
+- Report malformed content types of uploaded files as `text/plain`, as Multer does.
+- Require `path-to-regexp` 8.4.0, because 8.3.0 has known vulnerabilities.
+- Bind the tokens of the CSRF example to a session. A token of one user was valid for every other user. Check your code if you copied the example.
+- Build the npm package separately from its smoke test, and verify its checksum before publishing.
+
+Other fixes:
+
+- Keep reconnecting Redis pattern subscriptions after a temporary refusal, such as `max number of clients reached`, and when a pattern is not well-formed Unicode.
+- Answer Redis requests with a numeric id.
+- `BunSqlModule` disconnects queries that are still running five seconds after shutdown starts closing its pools.
+- An async CORS origin check that rejects behind an options delegate now answers with an error instead of leaving the request open.
+- `BunValidationPipe` failed the first request with a `TypeError` if a rule returned a thenable without `catch()`.
+- Warn at startup when a Socket.IO gateway on the shared port sets `allowRequest` or `verifyClient`, which Nest before 11.2.10 ignores on a second gateway with the same path.
+- `req.socket.encrypted` is `true` on TLS connections whose `Host` header is missing or invalid.
+- The tracing, gateway and note cache examples handle invalid `Host` headers and IDs in upper case.
+
+Performance:
+
+- Find dynamic routes and mounted middleware by their whole literal prefix. With 100 routes under a shared prefix such as `/api`, the lookup is several times faster.
+- Reduce the work for empty and `Buffer` replies, idle WebSocket clients, uploads that arrive in one chunk, and escaped forms in other charsets than UTF-8.
+
 ## 1.5.1
 
 Security-relevant fixes:

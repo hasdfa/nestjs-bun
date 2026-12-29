@@ -5,7 +5,7 @@
     "": {
       "name": "nestjs-bun",
       "dependencies": {
-        "path-to-regexp": "^8.3.0",
+        "path-to-regexp": "^8.4.0",
       },
       "devDependencies": {
         "@nestjs/common": "12.6.3",

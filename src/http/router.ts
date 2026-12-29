@@ -139,7 +139,8 @@ export class Router {
 
   matcher(path: string, exact: boolean, limitParams = false) {
     const matcher = match<Params>(path, { end: exact, trailing: false, sensitive: true });
-    const optionalSlash = path.includes('/{*') || path.endsWith('/}');
+    // Middleware always tries the slash removed from the request, so that it covers every route that does.
+    const optionalSlash = !limitParams || path.includes('/{*') || path.endsWith('/}');
     return (candidate: string, url: string) => {
       let result = matcher(candidate);
       // Nest converts /a/* to /a/{*path}, where the slash before an empty wildcard is required.

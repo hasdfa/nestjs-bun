@@ -6,15 +6,12 @@ bun_bin=$(realpath "$(command -v "${BUN:-bun}")")
 cd "${BASH_SOURCE[0]%/*}/.."
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-stage="$work/package"
-"$bun_bin" run build --outDir "$stage/dist"
-cp package.json LICENSE README.md MIGRATION.md OPERATIONS.md DATA.md ROUTING.md RPC.md MIGRATING-FROM-NODE.md "$stage"
-(
-  cd "$stage"
-  "$bun_bin" pm pack --destination "$work" --quiet
-)
-tarballs=("$work"/*.tgz)
-tarball=${tarballs[0]}
+tarball="$work/package.tgz"
+if [[ -n ${PACKAGE_TARBALL:-} ]]; then
+  cp "$PACKAGE_TARBALL" "$tarball"
+else
+  BUN="$bun_bin" ./scripts/pack.sh "$tarball"
+fi
 locked_nest=$("$bun_bin" -p 'require("./package.json").devDependencies["@nestjs/core"]')
 if (( $# == 0 )); then
   set -- 11.0.1 11.2.15 12.6.0 "$locked_nest" 12.7.6

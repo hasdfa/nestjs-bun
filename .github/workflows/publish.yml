@@ -12,49 +12,79 @@ concurrency:
   group: npm-${{ github.ref }}
   cancel-in-progress: false
 
+# Actions are pinned and Bun is not restored from the cache, which other workflows can write.
 jobs:
   package:
     if: github.event_name == 'workflow_dispatch' || (!github.event.release.prerelease && startsWith(github.ref, 'refs/tags/v'))
     runs-on: ubuntu-latest
+    outputs:
+      sha256: ${{ steps.pack.outputs.sha256 }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-      - uses: oven-sh/setup-bun@v2
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: '1.5.0'
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24'
+          no-cache: true
       - run: bun install --frozen-lockfile
       - run: bun run typecheck
       - run: bun run lint
-      - name: Test the public tarball
-        run: ./scripts/pack-smoke.sh
-        env:
-          NPM_PACKAGE_DIR: .tmp/npm
-      - uses: actions/upload-artifact@v4
+      - name: Pack
+        id: pack
+        run: |
+          ./scripts/pack.sh .tmp/npm/package.tgz
+          echo "sha256=$(sha256sum .tmp/npm/package.tgz | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: npm-package
           path: .tmp/npm/package.tgz
           if-no-files-found: error
           retention-days: 3
 
-  publish:
+  # Installs dependencies without a lockfile, so it must not share a job with the package it tests.
+  smoke:
     needs: package
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: '1.5.0'
+          no-cache: true
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: npm-package
+          path: .tmp/npm
+      - name: Test the public tarball
+        run: ./scripts/pack-smoke.sh
+        env:
+          PACKAGE_TARBALL: .tmp/npm/package.tgz
+
+  publish:
+    needs: [package, smoke]
     runs-on: ubuntu-latest
     permissions:
       contents: read
       id-token: write
     steps:
-      - uses: oven-sh/setup-bun@v2
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: '1.5.0'
-      - uses: actions/download-artifact@v4
+          no-cache: true
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: npm-package
       - name: Check package identity and release version
+        env:
+          SHA256: ${{ needs.package.outputs.sha256 }}
         run: |
+          echo "$SHA256  package.tgz" | sha256sum --check --strict
           tar -xOf package.tgz package/package.json > package.json
           bun -e '
             const pkg = require("./package.json");
@@ -69,7 +99,7 @@ jobs:
             }
           '
       - name: Authenticate with npm and publish only for a GitHub Release
-        uses: actions/github-script@v8
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
         with:
           script: |
             const id = await core.getIDToken('npm:registry.npmjs.org')

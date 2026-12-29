@@ -269,6 +269,24 @@ test('constraint classes come from the container for each value', async () => {
   }
 });
 
+test('a constraint class with the name of the class-validator wrapper comes from the container too', async () => {
+  @ValidatorConstraint()
+  class CustomConstraint { constructor(private readonly allowed = false) {} validate() { return this.allowed; } }
+  class Dto { @Validate(CustomConstraint) input!: string }
+  try {
+    const result = await same(async Pipe => {
+      let requests = 0;
+      useContainer({ get: (type: unknown) => type === CustomConstraint ? new CustomConstraint(++requests === 1) : undefined }, { fallback: true });
+      const pipe = new Pipe();
+      const send = () => pipe.transform({ input: 'x' }, body(Dto)).then(() => 'accepted', () => 'rejected');
+      return [await send(), await send()];
+    });
+    expect(result).toEqual(['accepted', 'rejected']);
+  } finally {
+    useContainer(undefined as never);
+  }
+});
+
 test('an error of a condition is not hidden by a second attempt', async () => {
   expect(await same(Pipe => {
     let calls = 0;

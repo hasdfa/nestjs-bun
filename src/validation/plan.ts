@@ -74,6 +74,12 @@ const isScalar = (type: unknown): type is Scalar => scalars.has(type);
 const isClass = (type: unknown): type is Class => typeof type === 'function' && !nativeClass(type);
 const nativeClass = (type: Function) => /\{\s*\[native code\]\s*\}\s*$/.test(Function.prototype.toString.call(type));
 
+/** class-validator wraps rules without a class of their own in this stateless one. An application can have a class of the same name. */
+function isRuleWrapper(type: unknown) {
+  if (typeof type !== 'function' || type.name !== 'CustomConstraint') return false;
+  return /\{\s*return validator\.validate\(value, validationArguments\);?\s*\}$/.test(String((type.prototype as { validate?: unknown }).validate));
+}
+
 function isPromise(value: unknown): value is Promise<unknown> {
   return value !== null && typeof value === 'object' && typeof (value as { then?: unknown }).then === 'function';
 }
@@ -268,9 +274,8 @@ export class Plans {
         case 'customValidation': {
           const constraints = this.rules.getTargetValidatorConstraints(metadata.constraintCls);
           if (constraints.some(constraint => constraint.async)) return;
-          // class-validator wraps rules without a class of their own in this stateless one. Others come from the container each time.
-          const stateless = (metadata.constraintCls as Class | undefined)?.name === 'CustomConstraint';
-          property.rules.push({ metadata, constraints: stateless ? constraints.map(({ instance }) => ({ instance })) : constraints });
+          // Other constraint classes come from the container each time.
+          property.rules.push({ metadata, constraints: isRuleWrapper(metadata.constraintCls) ? constraints.map(({ instance }) => ({ instance })) : constraints });
           break;
         }
         default: return;

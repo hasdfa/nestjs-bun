@@ -76,7 +76,13 @@ class RequestSocket extends EventEmitter {
 
 export function originalUrl(url: string) {
   // Bun leaves the URL relative when the Host header is missing or invalid.
-  const start = url.startsWith('/') ? 0 : url.indexOf(':') + 3;
+  let start = 0;
+  if (!url.startsWith('/')) {
+    const colon = url.indexOf(':');
+    // CONNECT targets such as "host:80" have no scheme. No part of them may be dropped.
+    if (url.startsWith('//', colon + 1)) start = colon + 3;
+    else url = '/' + url;
+  }
   const fragment = url.indexOf('#', start);
   if (fragment !== -1) url = url.slice(0, fragment);
   const path = url.indexOf('/', start);

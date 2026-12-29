@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { connect } from 'node:net';
-import { Controller, Get, HostParam, Module, Req } from '@nestjs/common';
+import { All, Controller, Get, HostParam, Module, Req } from '@nestjs/common';
 import type { BunRequestWrapper } from '../../src/http/index.js';
 import { originalUrl } from '../../src/http/request.js';
 import { httpApps, listen } from '../helpers.js';
@@ -10,6 +10,7 @@ const { create } = httpApps();
 @Controller()
 class Routes {
   @Get('items') items() { return 'items'; }
+  @All('any') any() { return 'any'; }
   @Get('x/items') nested(@Req() req: BunRequestWrapper) { return { path: req.path, query: req.query, hostname: req.hostname }; }
 }
 @Controller({ path: 'x/items', host: ':tenant.example.com' })
@@ -19,13 +20,13 @@ class Tenants {
 @Module({ controllers: [Tenants, Routes] })
 class App {}
 
-async function send(port: number, target: string, host?: string) {
+async function send(port: number, target: string, host?: string, method = 'GET') {
   const { promise, resolve, reject } = Promise.withResolvers<string>();
   let reply = '';
   const socket = connect(port, '127.0.0.1').on('error', reject).on('close', () => resolve(reply));
   socket.on('data', chunk => { reply += chunk; });
   // Only HTTP/1.0 may omit Host.
-  socket.write(`GET ${target} HTTP/${host === undefined ? '1.0' : '1.1'}\r\n${host === undefined ? '' : `Host: ${host}\r\n`}Connection: close\r\n\r\n`);
+  socket.write(`${method} ${target} HTTP/${host === undefined ? '1.0' : '1.1'}\r\n${host === undefined ? '' : `Host: ${host}\r\n`}Connection: close\r\n\r\n`);
   const [head, body] = (await promise).split('\r\n\r\n');
   return { status: Number(head!.split(' ')[1]), body: body! };
 }
@@ -49,6 +50,17 @@ test('a raw fragment is not part of the routed path or query', async () => {
   for (const host of ['localhost', 'a@b']) {
     expect(await send(port, '/items#/x', host)).toEqual({ status: 200, body: 'items' });
     expect(JSON.parse((await send(port, '/x/items?q=1#?q=2', host)).body).query).toEqual({ q: '1' });
+  }
+});
+
+test('a CONNECT target does not lose its first segment', async () => {
+  const app = await create(App);
+  await listen(app);
+  const { port } = app.getHttpServer().address();
+  expect((await send(port, '/any', 'localhost', 'CONNECT')).status).toBe(200);
+  for (const target of ['abc:1/x/any', 'abc:80', 'x/any']) {
+    expect([target, (await send(port, target, 'localhost', 'CONNECT')).status]).toEqual([target, 404]);
+    expect(originalUrl(target)).toBe('/' + target);
   }
 });
 

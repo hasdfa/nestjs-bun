@@ -97,7 +97,9 @@ function partHeaders(bytes: Buffer, limit: number) {
   } else if (extended) filename = decodeText(percentBytes(extended[2]), extended[1]) ?? filename;
   const mimetype = headers.get('content-type')?.split(';', 1)[0].trim().toLowerCase();
   const charset = /;\s*charset\s*=\s*"?([^\s;"]+)/i.exec(headers.get('content-type') ?? '')?.[1];
-  return { name: decodeFormName(name), filename, mimetype: mimetype || 'text/plain', charset };
+  // As in busboy, so `image/png,text/html` does not pass a filter that looks for an image type.
+  const valid = mimetype && /^[!#$%&'*+.^_`|~0-9a-z-]+\/[!#$%&'*+.^_`|~0-9a-z-]+$/.test(mimetype);
+  return { name: decodeFormName(name), filename, mimetype: valid ? mimetype : 'text/plain', charset };
 }
 
 function malformed() {

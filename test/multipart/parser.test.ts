@@ -163,6 +163,14 @@ describe('multipart parser', () => {
     expect(emptyFilename.events).toEqual([]);
   });
 
+  test('replaces malformed content types with text/plain', async () => {
+    const types = ['image/png,text/html', 'image/png text/html', 'image/png<b>', 'image/', 'image', 'Image/SVG+xml ; charset=x'];
+    const { result, events } = run([Buffer.from(types.map(type =>
+      part('a', 'name=f; filename=x', `Content-Type: ${type}\r\n`)).join('') + close)]);
+    await result;
+    expect(events).toEqual([...Array(5).fill('text/plain'), 'image/svg+xml'].map(mimetype => [{ ...file('x'), mimetype }, 'a']));
+  });
+
   const text = part('ab');
   const data = part('ab', 'name=f; filename=x');
   const cases: Array<[keyof MultipartLimits, number, string, string, string, string?, string?]> = [

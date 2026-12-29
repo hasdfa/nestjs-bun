@@ -6,7 +6,8 @@ import type { Note } from '../notes/notes.dto.js';
 
 // A read that overlaps a write can store the old note, so this is also the longest it can stay stale.
 const ttlSeconds = 30;
-const key = (ownerId: string, id: string) => `note:${ownerId}:${id}`;
+// Postgres accepts a UUID in any case, so every spelling must share one entry.
+const key = (ownerId: string, id: string) => `note:${ownerId}:${id.toLowerCase()}`;
 
 /** A Redis outage makes reads slower but does not fail them. */
 @Injectable()

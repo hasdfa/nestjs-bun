@@ -143,6 +143,9 @@ test('reads come from the cache until a write invalidates it', async () => {
   expect(await title()).toBe('cached');
   await call('PUT', `/notes/${id}`, { token: ada, body: { title: 'replaced', body: '' } });
   expect(await title()).toBe('replaced');
+  // Postgres accepts the ID in upper case, which must invalidate the same entry.
+  expect((await call('DELETE', `/notes/${id.toUpperCase()}`, { token: ada })).status).toBe(204);
+  expect((await call('GET', `/notes/${id}`, { token: ada })).status).toBe(404);
 });
 
 test("one user cannot reach another user's notes", async () => {

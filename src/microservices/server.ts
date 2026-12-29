@@ -9,6 +9,9 @@ import { requireBun } from '../internal/runtime.js';
 import { RedisSession, parsePacket, replyChannel } from './connection.js';
 import type { BunRedisTransportOptions, ConnectionStatus, RedisLinks } from './connection.js';
 
+// Every reply carries a copy of the id. Nest 12 has the same limit.
+const maxPacketIdLength = 256;
+
 type Publish = (reply: WritePacket) => Promise<unknown> | void;
 
 // Nest 11.0 loses values emitted during an awaited publish. Fold completion into
@@ -155,7 +158,10 @@ export class BunRedisServer extends Server<RedisEvents, ConnectionStatus> {
     const context = new RedisContext([channel, packet.metadata]);
     const event = () => this.track(links, context, true, () => this.handleEvent(subscription, packet, context));
     if (!('id' in packet) || packet.id === undefined) return event();
-    if (typeof packet.id !== 'string') return;
+    const id: unknown = packet.id;
+    if (typeof id !== 'number' && (typeof id !== 'string' || id.length > maxPacketIdLength)) {
+      throw new Error(`Redis request id must be a number or a string of at most ${maxPacketIdLength} characters`);
+    }
 
     const matched = channel !== subscription;
     if (matched) {

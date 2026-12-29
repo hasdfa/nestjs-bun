@@ -286,6 +286,39 @@ for (const stockServer of [false, true]) {
   });
 }
 
+test('request ids are numbers or short strings', async () => {
+  const url = redisUrl();
+  const strategy = new BunRedisServer({ url });
+  const handled: unknown[] = [];
+  strategy.addHandler('packet-id', async (value: unknown) => { handled.push(value); return value; }, false);
+  const errors = spyOn(Logger.prototype, 'error').mockImplementation(() => {});
+  const publisher = new Bun.RedisClient(url);
+  const subscriber = await publisher.duplicate();
+  const replies: unknown[] = [];
+  const last = Promise.withResolvers<void>();
+  try {
+    await new Promise<void>((resolve, reject) => void strategy.listen(error => error ? reject(error) : resolve()));
+    await subscriber.subscribe('packet-id.reply', message => {
+      const { id, response } = JSON.parse(message) as { id: unknown; response: unknown };
+      replies.push([id, response]);
+      if (id === 'last') last.resolve();
+    });
+    const ids = ['x'.repeat(257), null, { nested: true }, 7, 'y'.repeat(256), 'last'];
+    for (const [data, id] of ids.entries()) {
+      await publisher.publish('packet-id', JSON.stringify({ id, pattern: 'packet-id', data }));
+    }
+    await last.promise;
+    expect(handled).toEqual([3, 4, 5]);
+    expect(replies).toEqual([[7, 3], ['y'.repeat(256), 4], ['last', 5]]);
+    expect(errors).toHaveBeenCalledTimes(3);
+  } finally {
+    errors.mockRestore();
+    subscriber.close();
+    publisher.close();
+    await strategy.close();
+  }
+});
+
 test('sharing wildcard server options leaves the Bun client on its exact subscriber', async () => {
   const url = redisUrl();
   const options = { url, wildcards: true };

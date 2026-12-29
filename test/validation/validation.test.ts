@@ -287,6 +287,18 @@ test('a constraint class with the name of the class-validator wrapper comes from
   }
 });
 
+test('a rule may return a thenable without catch()', async () => {
+  // oxlint-disable-next-line unicorn/no-thenable
+  const thenable = (valid: boolean) => ({ then: (resolve: (valid: boolean) => unknown) => Promise.resolve(resolve(valid)) }) as Promise<boolean>;
+  for (const valid of [true, false]) {
+    class Dto { @ValidateBy({ name: 'lookup', validator: { validate: () => thenable(valid) } }) input!: string }
+    await same(async Pipe => {
+      const send = () => new Pipe().transform({ input: 'x' }, body(Dto)).then(() => 'accepted', error => error.getResponse?.() ?? String(error));
+      return [await send(), await send()];
+    });
+  }
+});
+
 test('an error of a condition is not hidden by a second attempt', async () => {
   expect(await same(Pipe => {
     let calls = 0;

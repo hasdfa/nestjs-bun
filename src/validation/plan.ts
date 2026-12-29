@@ -392,7 +392,8 @@ export class Plans {
       // The rule must not run twice for later requests, nor the rules of classes that contain this one.
       this.plans.set(plan.type, undefined);
       this.supported.clear();
-      valid.catch(() => {});
+      // A thenable may have no catch().
+      Promise.resolve(valid).catch(() => {});
       bail();
     }
     if (!valid) bail();

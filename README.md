@@ -595,8 +595,9 @@ console.log(await response.json());
 const passwordHash = await Bun.password.hash(password);
 const matches = await Bun.password.verify(candidate, passwordHash);
 
-const csrfToken = Bun.CSRF.generate(csrfSecret);
-const valid = Bun.CSRF.verify(csrfToken, { secret: csrfSecret });
+// Without sessionId, a token issued to one user is valid for every other user.
+const csrfToken = Bun.CSRF.generate(csrfSecret, { sessionId });
+const valid = Bun.CSRF.verify(csrfToken, { secret: csrfSecret, sessionId });
 
 await Bun.s3.write('reports/summary.json', JSON.stringify(summary));
 ```

@@ -288,13 +288,13 @@ test('invalid ids are ignored and ack-mode replies wrap returned ids', async () 
   expect(await first.promise).toBe('original');
 });
 
-test('messages nested deeper than 1000 levels are ignored like malformed JSON', async () => {
+test('messages nested deeper than 5000 levels are ignored like malformed JSON', async () => {
   const { client } = await ackClient();
   const nested = (levels: number) => '['.repeat(levels) + ']'.repeat(levels);
   // The message object itself is the first level.
-  client.socket.send(`{"event":"echo","id":1,"data":${nested(1_000)}}`);
-  client.socket.send(`{"event":"echo","id":2,"data":${nested(999)}}`);
-  const text = '\\"' + '['.repeat(1_500) + '\\';
+  client.socket.send(`{"event":"echo","id":1,"data":${nested(5_000)}}`);
+  client.socket.send(`{"event":"echo","id":2,"data":${nested(4_999)}}`);
+  const text = '\\"' + '['.repeat(12_000) + '\\';
   client.send('echo', text, 3);
   await waitForFrames(client.frames, 2);
   expect(client.frames.map(frame => JSON.parse(frame).id)).toEqual([2, 3]);

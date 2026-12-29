@@ -395,6 +395,17 @@ test('the per-gateway frame limit is independent of the HTTP body limit', async 
   expect((await closed).code).toBe(1009);
 });
 
+test('a deeply nested message closes the connection', async () => {
+  const { url } = await start();
+  const client = openClient(url);
+  await new Promise<void>(resolve => client.once('connect', resolve));
+  let nested: unknown = [];
+  for (let level = 0; level < 6_000; level++) nested = [nested];
+  const closed = new Promise<string>(resolve => client.once('disconnect', resolve));
+  client.emit('unknown', nested);
+  expect(await closed).toBe('transport close');
+});
+
 test('the shim upgrade method remains boolean and upgrade-only', async () => {
   const { adapter } = await start();
   const shim = adapter.getHttpServer();

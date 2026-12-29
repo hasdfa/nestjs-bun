@@ -137,6 +137,19 @@ test('bodies with a compression, a charset or many fields', async () => {
   expect(await invalid.json()).toEqual({ raw: '{"x":}', message: 'Invalid request body' });
 });
 
+test('deeply nested JSON is refused, because Bun can take seconds to stringify it', async () => {
+  @Module({ controllers: [Routes] }) class App {}
+  const nested = (levels: number) => '['.repeat(levels) + ']'.repeat(levels);
+  for (const rawBody of [false, true]) {
+    const call = await listen(await create(App, new BunAdapter(), { rawBody }));
+    const post = async (body: string) => (await call('/body', { method: 'POST', headers: { 'content-type': 'application/json' }, body })).status;
+    expect(await post(nested(5_000))).toBe(201);
+    expect(await post(nested(5_001))).toBe(400);
+    expect(await post(`{"text":"\\"${'['.repeat(12_000)}"}`)).toBe(201);
+    expect(await post(JSON.stringify(Array(6_000).fill({})))).toBe(201);
+  }
+});
+
 test('redirects, error replies and files that fail', async () => {
   @Module({ controllers: [Routes] }) class App {}
   const call = await listen(await create(App));

@@ -1,5 +1,6 @@
-import { BadRequestException, Logger, PayloadTooLargeException, UnsupportedMediaTypeException } from '@nestjs/common';
+import { BadRequestException, HttpException, Logger, PayloadTooLargeException, UnsupportedMediaTypeException } from '@nestjs/common';
 import { parse } from 'node:querystring';
+import { isTooDeep, maxShallowJson } from '../internal/json-depth.js';
 import { percentBytes } from '../internal/percent-bytes.js';
 import { requestPath } from './router.js';
 import { hasNativeFraming, type BunRequestWrapper } from './request.js';
@@ -117,7 +118,7 @@ export class BodyParser {
     const fixed = !compressed && req[hasNativeFraming] && contentLength !== null && length > 0 && /^\d+$/.test(contentLength)
       && !headers.has('transfer-encoding');
     const raw = settings?.rawBody ?? this.rawBody;
-    if (fixed && type === 'json' && !raw && decoder === utf8) {
+    if (fixed && type === 'json' && !raw && decoder === utf8 && length <= maxShallowJson) {
       void native.json().then(body => {
         try {
           req.body = body;
@@ -143,12 +144,13 @@ export class BodyParser {
           if (type === 'urlencoded') req.body = parseForm(bytes, decoder);
           else {
             const text = decoder.decode(bytes);
+            if (type === 'json' && isTooDeep(text)) throw new BadRequestException('JSON is nested too deeply');
             req.body = type === 'json' ? JSON.parse(text) : text;
           }
         } catch (error) {
           // Exception filters may read it.
           keepRaw();
-          return dispatch.fail(error instanceof PayloadTooLargeException ? error : new BadRequestException('Invalid request body'));
+          return dispatch.fail(error instanceof HttpException ? error : new BadRequestException('Invalid request body'));
         }
         keepRaw();
         dispatch.resume();

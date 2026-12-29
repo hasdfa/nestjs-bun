@@ -14,6 +14,7 @@ import { mountPath, requestPath } from '../http/router.js';
 import { maxWebSocketPayloadLength, registerFetch } from '../http/server-shim.js';
 import type { BunHttpServer } from '../http/server-shim.js';
 import type { BunUpgrade } from '../http/upgrade.js';
+import { isTooDeep } from '../internal/json-depth.js';
 import { requireBun } from '../internal/runtime.js';
 
 // Nest 11 and 12 declare different create() results and may resolve different Socket.IO versions.
@@ -188,6 +189,7 @@ export class BunIoAdapter extends IoAdapter {
                   },
                   message(message) {
                     if (Buffer.byteLength(message) > maxHttpBufferSize) socket.close(1009, 'Message too big');
+                    else if (typeof message === 'string' && isTooDeep(message)) socket.close(1008, 'Message nested too deeply');
                     else engine.onWebSocketMessage(socket, message);
                   },
                   close(code, reason) { engine.onWebSocketClose(socket, code, reason); },

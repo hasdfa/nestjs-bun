@@ -63,7 +63,11 @@ export class BunResponseWrapper {
   get raw(): BunRawResponse {
     if (!this.hooked) return this.sink;
     const node = this.#node ??= {};
-    return node.raw ??= this.abortable(new HookedRawResponse(this));
+    if (node.raw) return node.raw;
+    const raw = node.raw = this.abortable(new HookedRawResponse(this));
+    // It missed the close event. pipeline() closes its source only if it attaches before the destroy.
+    if (node.closed) process.nextTick(() => raw.destroy());
+    return raw;
   }
 
   private get sink() {

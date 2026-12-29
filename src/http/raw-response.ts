@@ -8,6 +8,9 @@ export type WriteCallback = (error?: Error | null) => void;
 export const deliver = Symbol('deliver native response');
 export const delivered = Symbol('native response delivered');
 
+// Bun's default idle timeout. A finite source normally ends well within it.
+const discardTimeoutMs = 10_000;
+
 export function prepareStreamError(response: BunResponseWrapper) {
   for (const name of [
     'content-length', 'content-disposition', 'content-type', 'content-encoding', 'content-range',
@@ -21,13 +24,17 @@ export class BunRawResponse extends Writable {
   #writing?: WriteCallback;
   #source?: Readable;
   #ending = false;
+  #discarding?: ReturnType<typeof setTimeout>;
   /** Whether this stream, rather than a complete body, answers the request. */
   streaming = false;
 
   constructor(protected readonly response: BunResponseWrapper) {
     super();
     this.on('error', () => {});
-    this.on('pipe', (source: Readable) => { this.#source = source; });
+    this.on('pipe', (source: Readable) => {
+      this.#source = source;
+      if (response[delivered] && !this.streaming) this.discard();
+    });
     this.on('unpipe', (source: Readable) => {
       if (this.#source === source) this.#source = undefined;
     });
@@ -46,9 +53,13 @@ export class BunRawResponse extends Writable {
   }
 
   flushHeaders() {
-    if (this.response[delivered]) return;
+    if (this.response[delivered]) {
+      if (!this.streaming) this.discard();
+      return;
+    }
     if (!this.response.canSendBody) {
       this.response[deliver]();
+      this.discard();
       return;
     }
     this.streaming = true;
@@ -61,6 +72,12 @@ export class BunRawResponse extends Writable {
       },
     });
     this.response[deliver](stream);
+  }
+
+  // Bun reports no disconnect once a reply without this body is sent, so an endless source would never stop.
+  protected discard() {
+    if (this.writableEnded || this.destroyed) return;
+    this.#discarding ??= setTimeout(() => this.destroy(), discardTimeoutMs).unref();
   }
 
   override _write(chunk: Buffer, _encoding: BufferEncoding, callback: WriteCallback) {
@@ -111,6 +128,7 @@ export class BunRawResponse extends Writable {
   }
 
   override _destroy(error: Error | null, callback: WriteCallback) {
+    clearTimeout(this.#discarding);
     if (!this.response[delivered]) {
       prepareStreamError(this.response);
       this.response.statusCode = 500;
@@ -148,6 +166,9 @@ export class HookedRawResponse extends BunRawResponse {
   }
 
   override flushHeaders() { this.response.flushHeaders(); }
+
+  // The response's close event already ends this stream.
+  protected override discard() {}
 
   override _write(chunk: Buffer, _encoding: BufferEncoding, callback: WriteCallback) {
     if (this.response.write(chunk) === false) this.#stalled = callback;

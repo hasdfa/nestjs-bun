@@ -1,4 +1,4 @@
-import { expect, test } from 'bun:test';
+import { expect, jest, test } from 'bun:test';
 import { StreamableFile } from '@nestjs/common';
 import { pipeline } from 'node:stream/promises';
 import { Readable } from 'node:stream';
@@ -181,4 +181,59 @@ test('a file is closed when another reply is sent while its first chunk is read'
   await Bun.sleep(5);
   expect(source.destroyed).toBe(true);
   expect(await (await res.result()).text()).toBe('timeout');
+});
+
+for (const [name, response] of [['a HEAD reply', () => new BunResponseWrapper('HEAD')], ['an earlier reply', replied]] as const) {
+  test(`an endless source piped to raw stops after ${name}`, async () => {
+    jest.useFakeTimers();
+    try {
+      const source = new Readable({ read() {} });
+      const writing = pipeline(source, response().raw).then(() => 'finished', () => 'stopped');
+      source.push('chunk');
+      for (let i = 0; i < 20; i++) await Promise.resolve();
+      await new Promise<void>(resolve => process.nextTick(resolve));
+      expect(source.destroyed).toBe(false);
+      jest.advanceTimersByTime(10_000);
+      expect(await writing).toBe('stopped');
+      expect(source.destroyed).toBe(true);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+}
+
+test('a finite source piped to raw on HEAD still finishes', async () => {
+  const res = new BunResponseWrapper('HEAD');
+  await pipeline(Readable.from([Buffer.alloc(chunkSize), Buffer.alloc(chunkSize)]), res.raw);
+  expect((await res.result()).status).toBe(200);
+});
+
+test('a live stream behind middleware that replaces write() is not cut off', async () => {
+  jest.useFakeTimers();
+  try {
+    const res = new BunResponseWrapper('GET');
+    const write = res.write;
+    res.write = function (...args) { return write.apply(this, args); };
+    res.raw.flushHeaders();
+    const source = new Readable({ read() {} });
+    source.pipe(res.raw);
+    jest.advanceTimersByTime(60_000);
+    expect(res.raw.destroyed).toBe(false);
+    source.destroy();
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+test('a source piped after a closed reply stops behind middleware that replaces write()', async () => {
+  const res = new BunResponseWrapper('GET');
+  const write = res.write;
+  res.write = function (...args) { return write.apply(this, args); };
+  const closed = new Promise<void>(resolve => res.on('close', resolve));
+  res.status(503).end('timeout');
+  await closed;
+  const source = new Readable({ read() {} });
+  const writing = pipeline(source, res.raw).then(() => 'finished', () => 'stopped');
+  expect(await Promise.race([writing, Bun.sleep(200).then(() => 'running')])).toBe('stopped');
+  expect(source.destroyed).toBe(true);
 });

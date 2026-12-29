@@ -73,7 +73,8 @@ class SqlRegistry implements OnApplicationBootstrap, BeforeApplicationShutdown, 
     const connections = [...this.connections.values()];
     this.connections.clear();
     const results = await Promise.allSettled(subscriptions.map(subscription => subscription.unlisten()));
-    results.push(...await Promise.allSettled(connections.map(sql => sql.close())));
+    // Without a timeout (in seconds), a query that never returns would block shutdown.
+    results.push(...await Promise.allSettled(connections.map(sql => sql.close({ timeout: 5 }))));
     const errors = results.flatMap(result => result.status === 'rejected' ? [result.reason] : []);
     if (errors.length) throw new AggregateError(errors, 'Bun SQL shutdown failed');
   }

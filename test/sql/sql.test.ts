@@ -266,3 +266,16 @@ test('getSqlToken injects a module pool into a factory', async () => {
     await app.close();
   }
 });
+
+test('a query that does not finish cannot block shutdown', async () => {
+  @Module({ imports: [BunSqlModule.forRoot({ url: postgresUrl() })] })
+  class App {}
+  const app = await NestFactory.createApplicationContext(App, nestOptions);
+  const sql = app.get<Bun.SQL>(getSqlToken());
+  await sql`SELECT 1`;
+  const query = Promise.resolve(sql`SELECT pg_sleep(12)`).then(() => 'finished', () => 'disconnected');
+  const start = performance.now();
+  await app.close();
+  expect(performance.now() - start).toBeLessThan(9000);
+  expect(await query).toBe('disconnected');
+}, 20_000);

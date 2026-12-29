@@ -305,7 +305,8 @@ export class BunResponseWrapper {
 
   [deliver](body?: BodyInit | null) {
     const payload = this.canSendBody ? body : null;
-    if (this.statusCode === 200 && !this.#headers && !this.#implicitJsonType && typeof payload === 'string') {
+    if (this.statusCode === 200 && !this.#headers && !this.#implicitJsonType &&
+      (typeof payload === 'string' || payload == null || Buffer.isBuffer(payload))) {
       return this.finish(new Response(payload), this.#single);
     }
     return this.finish(new Response(payload, { status: this.statusCode, headers: this.headers }));

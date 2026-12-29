@@ -66,3 +66,18 @@ test('JSON serialization can replace a pending header and append multiple cookie
   expect(response.headers.get('content-type')).toBe('application/problem+json');
   expect(response.headers.getSetCookie()).toEqual(['a=1', 'b=2']);
 });
+
+test('empty and Buffer replies snapshot a single header and preserve body bytes', async () => {
+  const empty = new BunResponseWrapper('GET').setHeader('Set-Cookie', 'a=1').end();
+  const response = await empty.result();
+  empty.appendHeader('set-cookie', 'b=2');
+  expect(response.body).toBeNull();
+  expect(response.headers.getSetCookie()).toEqual(['a=1']);
+
+  const bytes = Buffer.from([0, 255, 128]);
+  const binary = new BunResponseWrapper('GET').send(bytes);
+  const sent = await binary.result();
+  binary.setHeader('content-type', 'text/plain');
+  expect(sent.headers.get('content-type')).toBe('application/octet-stream');
+  expect(await sent.bytes()).toEqual(new Uint8Array(bytes));
+});

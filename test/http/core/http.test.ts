@@ -1,4 +1,4 @@
-import { expect, test } from 'bun:test';
+import { expect, spyOn, test } from 'bun:test';
 import { EventEmitter } from 'node:events';
 import {
   Body, Catch, Controller, Get, Module, Param, Post, Put, Query, Req,
@@ -458,4 +458,20 @@ test('unsupported httpsOptions keys throw before binding', () => {
   const adapter = new BunAdapter();
   expect(() => adapter.initHttpServer({ httpsOptions: { requestCert: true } })).toThrow('httpsOptions.requestCert');
   expect(adapter.getHttpServer()).toBeUndefined();
+});
+
+test('an empty port or socket path keeps the requested hostname', async () => {
+  const serve = spyOn(Bun, 'serve').mockImplementation((() => ({ stop() {} })) as unknown as typeof Bun.serve);
+  try {
+    for (const [port, unix, expected] of [['', undefined, undefined], [0, '', 0]] as const) {
+      const adapter = new BunAdapter({ serve: { unix } });
+      adapter.initHttpServer({ forceCloseConnections: true });
+      adapter.listen(port, '127.0.0.1');
+      await adapter.close();
+      const options = serve.mock.lastCall![0] as { port?: number; hostname?: string; unix?: string };
+      expect([options.port, options.hostname, options.unix]).toEqual([expected, '127.0.0.1', undefined]);
+    }
+  } finally {
+    serve.mockRestore();
+  }
 });

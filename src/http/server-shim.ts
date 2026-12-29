@@ -111,8 +111,9 @@ export class BunHttpServer extends EventEmitter {
     try {
       if (this.bun) throw new Error('Bun HTTP server is already listening');
       const { unix, ...serve } = this.options;
-      const socket = unix ?? (typeof port === 'string' && !/^\d+$/.test(port) ? port : undefined);
-      const binding = socket === undefined ? { port, hostname } : { unix: socket };
+      // Bun ignores the hostname next to an empty socket path, so an empty value counts as unset.
+      const socket = unix || (typeof port === 'string' && port && !/^\d+$/.test(port) ? port : undefined);
+      const binding = socket === undefined ? { port: port === '' ? undefined : port, hostname } : { unix: socket };
       // Bun accepts these serve options on Unix sockets despite the narrower type.
       this.bun = Bun.serve({
         ...serve,
